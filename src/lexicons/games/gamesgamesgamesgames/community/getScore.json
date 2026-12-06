@@ -1,0 +1,119 @@
+{
+	"$type": "com.atproto.lexicon.schema",
+	"lexicon": 1,
+	"id": "games.gamesgamesgamesgames.community.getScore",
+	"defs": {
+		"main": {
+			"type": "query",
+			"description": "Get a game's community score: Cartridge ratings, Postgame ratings and Popfeed ratings on one 1-10 scale (10 = five stars). Each person counts once in the combined score.",
+			"parameters": {
+				"type": "params",
+				"required": ["uri"],
+				"properties": {
+					"uri": {
+						"type": "string",
+						"format": "at-uri",
+						"description": "AT URI of the game record."
+					}
+				}
+			},
+			"output": {
+				"encoding": "application/json",
+				"schema": {
+					"type": "object",
+					"required": ["score", "sources", "prompts"],
+					"properties": {
+						"score": {
+							"type": "ref",
+							"ref": "#summary"
+						},
+						"sources": {
+							"type": "array",
+							"description": "One entry per source, in a fixed order.",
+							"items": {
+								"type": "ref",
+								"ref": "#sourceSummary"
+							}
+						},
+						"prompts": {
+							"type": "array",
+							"description": "Cartridge's rating prompts in display order, with their averages.",
+							"items": {
+								"type": "ref",
+								"ref": "#promptSummary"
+							}
+						}
+					}
+				}
+			}
+		},
+		"summary": {
+			"type": "object",
+			"required": ["count"],
+			"properties": {
+				"count": {
+					"type": "integer",
+					"minimum": 0,
+					"description": "Number of people whose rating is included."
+				},
+				"average": {
+					"type": "string",
+					"maxLength": 8,
+					"description": "Mean rating on the 1-10 scale, to one decimal place. Absent when count is 0."
+				}
+			}
+		},
+		"sourceSummary": {
+			"type": "object",
+			"required": ["source", "count"],
+			"properties": {
+				"source": {
+					"type": "string",
+					"maxLength": 64,
+					"knownValues": ["cartridge", "postgame", "popfeed"]
+				},
+				"count": {
+					"type": "integer",
+					"minimum": 0
+				},
+				"average": {
+					"type": "string",
+					"maxLength": 8,
+					"description": "Mean rating on the 1-10 scale, to one decimal place. Absent when count is 0."
+				}
+			}
+		},
+		"promptSummary": {
+			"type": "object",
+			"required": ["uri", "key", "label", "overall", "count"],
+			"properties": {
+				"uri": {
+					"type": "string",
+					"format": "at-uri",
+					"description": "AT URI of the community.lexicon.rating.prompt record."
+				},
+				"key": {
+					"type": "string",
+					"maxLength": 64
+				},
+				"label": {
+					"type": "string",
+					"maxLength": 128
+				},
+				"overall": {
+					"type": "boolean",
+					"description": "Whether this prompt's ratings feed the combined score."
+				},
+				"count": {
+					"type": "integer",
+					"minimum": 0
+				},
+				"average": {
+					"type": "string",
+					"maxLength": 8,
+					"description": "Mean rating on the 1-10 scale, to one decimal place. Absent when count is 0."
+				}
+			}
+		}
+	}
+}

@@ -1,0 +1,88 @@
+{
+	"$type": "com.atproto.lexicon.schema",
+	"lexicon": 1,
+	"id": "games.gamesgamesgamesgames.community.putRatings",
+	"defs": {
+		"main": {
+			"type": "procedure",
+			"description": "Set or remove the signed-in user's ratings of a game. Writes one community.lexicon.rating.rate record per prompt to the user's repo, changing an existing record in place. Prompts left out of the input are not touched.",
+			"input": {
+				"encoding": "application/json",
+				"schema": {
+					"type": "object",
+					"required": ["subject", "ratings"],
+					"properties": {
+						"subject": {
+							"type": "string",
+							"format": "at-uri",
+							"description": "AT URI of the game record."
+						},
+						"ratings": {
+							"type": "array",
+							"maxLength": 16,
+							"description": "One entry per prompt to change. An entry without a value removes that rating.",
+							"items": {
+								"type": "ref",
+								"ref": "#ratingInput"
+							}
+						}
+					}
+				}
+			},
+			"output": {
+				"encoding": "application/json",
+				"schema": {
+					"type": "object",
+					"required": ["ratings"],
+					"properties": {
+						"ratings": {
+							"type": "array",
+							"description": "The ratings written. Removed ratings are not listed.",
+							"items": {
+								"type": "ref",
+								"ref": "#rating"
+							}
+						}
+					}
+				}
+			}
+		},
+		"ratingInput": {
+			"type": "object",
+			"required": ["prompt"],
+			"properties": {
+				"prompt": {
+					"type": "string",
+					"format": "at-uri",
+					"description": "AT URI of one of Cartridge's prompt records, as getScore lists them."
+				},
+				"value": {
+					"type": "integer",
+					"minimum": 1,
+					"maximum": 10,
+					"description": "1 = half a star, 10 = five stars."
+				}
+			}
+		},
+		"rating": {
+			"type": "object",
+			"required": ["prompt", "value"],
+			"properties": {
+				"prompt": {
+					"type": "string",
+					"format": "at-uri"
+				},
+				"value": {
+					"type": "integer",
+					"minimum": 1,
+					"maximum": 10
+				},
+				"uri": {
+					"type": "string",
+					"format": "at-uri",
+					"description": "AT URI of the rate record."
+				}
+			}
+		}
+	}
+}

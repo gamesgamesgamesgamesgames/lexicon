@@ -5,7 +5,7 @@
 		"main": {
 			"type": "permission-set",
 			"title": "Game Interactions",
-			"detail": "Like games and manage lists.",
+			"detail": "Like games, manage lists, and rate and describe games.",
 			"permissions": [
 				{
 					"type": "permission",
@@ -22,6 +22,9 @@
 					"resource": "rpc",
 					"inheritAud": true,
 					"lxm": [
+						"games.gamesgamesgamesgames.community.getViewerOpinions",
+						"games.gamesgamesgamesgames.community.putIsNotReview",
+						"games.gamesgamesgamesgames.community.putRatings",
 						"games.gamesgamesgamesgames.createList",
 						"games.gamesgamesgamesgames.getUserLists",
 						"games.gamesgamesgamesgames.graph.getLikes",
