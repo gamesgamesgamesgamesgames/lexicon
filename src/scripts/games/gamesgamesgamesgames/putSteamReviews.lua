@@ -1,5 +1,6 @@
--- Upserts Steam review summaries and Metacritic scores into game_steam_reviews
--- (sql/game_steam_reviews.sql), keyed by Steam app ID. getGame reads them back
+-- Upserts Steam review summaries and Metacritic scores into game_steam_reviews,
+-- keyed by Steam app ID. The handler creates the table on first use, like
+-- createVerificationRequest does, so deploying needs no manual SQL step. getGame reads them back
 -- as externalReviews. Admin only, like putPopularity. Called by the sync's
 -- steam-reviews-enrich job (HAP-674).
 --
@@ -42,10 +43,28 @@ local function valid_reviews(r)
     and is_int(r.percentPositive, 0, 100)
 end
 
+-- One row per Steam app. The sync's steam-reviews-enrich job fills the review
+-- columns daily and the Metacritic columns weekly. Idempotent.
+local CREATE_TABLE = [[
+  CREATE TABLE IF NOT EXISTS game_steam_reviews (
+    steam_id              TEXT PRIMARY KEY,
+    review_score_label    TEXT,
+    review_score          INTEGER,
+    review_count          INTEGER,
+    percent_positive      INTEGER,
+    reviews_updated_at    TIMESTAMPTZ,
+    metacritic_score      INTEGER,
+    metacritic_url        TEXT,
+    metacritic_updated_at TIMESTAMPTZ
+  )
+]]
+
 function handle()
   if not ADMIN_DIDS[caller_did] then
     error("unauthorized: only admins can update review data")
   end
+
+  db.raw(CREATE_TABLE, {})
 
   if not input.games or #input.games == 0 then
     return { upserted = 0 }

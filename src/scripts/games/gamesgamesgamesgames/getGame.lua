@@ -201,7 +201,7 @@ function resolve_external_id(service, value)
 end
 
 -- Review scores from other services, held in game_steam_reviews
--- (sql/game_steam_reviews.sql) by putSteamReviews, keyed by Steam app ID.
+-- by putSteamReviews (which creates the table), keyed by Steam app ID.
 -- A copy older than its window is left out rather than shown stale. Any
 -- failure, including a missing table, just leaves externalReviews out: the
 -- game page must not depend on it. The timestamp comes back as text because

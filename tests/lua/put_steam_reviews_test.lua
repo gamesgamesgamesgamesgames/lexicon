@@ -4,6 +4,8 @@ local t = require("harness")
 local HANDLER = "src/scripts/games/gamesgamesgamesgames/putSteamReviews.lua"
 local ADMIN = "did:plc:admin"
 
+local created = 0
+
 local function run_handler(games, caller)
   local calls = {}
   local sandbox = {
@@ -12,6 +14,10 @@ local function run_handler(games, caller)
     env = { ADMIN_DIDS = " " .. ADMIN .. " ,did:plc:other" },
     db = {
       raw = function(sql, bind)
+        if sql:find("CREATE TABLE IF NOT EXISTS game_steam_reviews", 1, true) then
+          created = created + 1
+          return {}
+        end
         table.insert(calls, { sql = sql, bind = bind })
         return {}
       end,
@@ -32,6 +38,14 @@ t.test("only admins may write", function()
   t.eq(ok, false, "refused")
   t.eq(tostring(err):find("unauthorized", 1, true) ~= nil, true, "unauthorized error")
   t.eq(#calls, 0, "no writes")
+end)
+
+t.test("an admin call creates the table first; a refused one does not", function()
+  created = 0
+  run_handler({ { steamId = "620", reviews = REVIEWS } }, "did:plc:someone")
+  t.eq(created, 0, "no DDL for a refused caller")
+  run_handler({ { steamId = "620", reviews = REVIEWS } })
+  t.eq(created, 1, "created once per call")
 end)
 
 t.test("an empty batch writes nothing", function()
