@@ -547,7 +547,51 @@
 						"type": "ref",
 						"ref": "games.gamesgamesgamesgames.defs#actorCreditView"
 					}
+				},
+				"externalReviews": {
+					"type": "ref",
+					"ref": "games.gamesgamesgamesgames.defs#externalReviewsView",
+					"description": "Review scores from other services. Held by the AppView, not stored in the game record."
 				}
+			}
+		},
+
+		"externalReviewsView": {
+			"type": "object",
+			"description": "Review scores from other services for one game. Each part is absent when the service has no score or the AppView's copy is stale.",
+			"properties": {
+				"steam": {
+					"type": "ref",
+					"ref": "games.gamesgamesgamesgames.defs#steamReviewsView"
+				},
+				"metacritic": {
+					"type": "ref",
+					"ref": "games.gamesgamesgamesgames.defs#metacriticView"
+				}
+			}
+		},
+
+		"steamReviewsView": {
+			"type": "object",
+			"description": "Steam's all-languages user review summary.",
+			"required": ["steamId", "scoreLabel", "score", "count", "percentPositive"],
+			"properties": {
+				"steamId": { "type": "string", "maxLength": 256, "description": "The Steam app the reviews belong to." },
+				"scoreLabel": { "type": "string", "maxLength": 64, "description": "Steam's summary, e.g. \"Very Positive\"." },
+				"score": { "type": "integer", "minimum": 1, "maximum": 9, "description": "Steam's review score bucket, 1 (Overwhelmingly Negative) to 9 (Overwhelmingly Positive)." },
+				"count": { "type": "integer", "minimum": 1, "description": "Total reviews, as Steam rounds them for display." },
+				"percentPositive": { "type": "integer", "minimum": 0, "maximum": 100 },
+				"updatedAt": { "type": "string", "format": "datetime", "description": "When the AppView last fetched the summary." }
+			}
+		},
+
+		"metacriticView": {
+			"type": "object",
+			"description": "The Metascore, as Steam lists it.",
+			"required": ["score", "url"],
+			"properties": {
+				"score": { "type": "integer", "minimum": 1, "maximum": 100 },
+				"url": { "type": "string", "format": "uri", "description": "The game's page on metacritic.com." }
 			}
 		},
 

@@ -200,6 +200,61 @@ function resolve_external_id(service, value)
   return nil
 end
 
+-- Review scores from other services, held in game_steam_reviews
+-- by putSteamReviews (which creates the table), keyed by Steam app ID.
+-- A copy older than its window is left out rather than shown stale. Any
+-- failure, including a missing table, just leaves externalReviews out: the
+-- game page must not depend on it. The timestamp comes back as text because
+-- HappyView's row conversion has no timestamp type; the freshness flags are
+-- 0/1, like wikidata_games.has_publisher.
+local STEAM_REVIEWS_MAX_AGE = "14 days"
+local METACRITIC_MAX_AGE = "45 days"
+
+local function load_external_reviews(steam_id)
+  if type(steam_id) ~= "string" or not steam_id:match("^%d+$") then
+    return nil
+  end
+
+  local ok, rows = pcall(db.raw,
+    "SELECT review_score_label, review_score, review_count, percent_positive, " ..
+    "to_char(reviews_updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS reviews_updated_at, " ..
+    "CASE WHEN reviews_updated_at > NOW() - INTERVAL '" .. STEAM_REVIEWS_MAX_AGE .. "' THEN 1 ELSE 0 END AS reviews_fresh, " ..
+    "metacritic_score, metacritic_url, " ..
+    "CASE WHEN metacritic_updated_at > NOW() - INTERVAL '" .. METACRITIC_MAX_AGE .. "' THEN 1 ELSE 0 END AS metacritic_fresh " ..
+    "FROM game_steam_reviews WHERE steam_id = $1 LIMIT 1",
+    { steam_id }
+  )
+  if not ok or not rows or #rows == 0 then
+    return nil
+  end
+
+  local row = rows[1]
+  local view = {}
+
+  if tonumber(row.reviews_fresh) == 1 and row.review_score_label and row.review_count then
+    view.steam = {
+      steamId = steam_id,
+      scoreLabel = row.review_score_label,
+      score = row.review_score,
+      count = row.review_count,
+      percentPositive = row.percent_positive,
+      updatedAt = row.reviews_updated_at,
+    }
+  end
+
+  if tonumber(row.metacritic_fresh) == 1 and row.metacritic_score and row.metacritic_url then
+    view.metacritic = {
+      score = row.metacritic_score,
+      url = row.metacritic_url,
+    }
+  end
+
+  if not view.steam and not view.metacritic then
+    return nil
+  end
+  return view
+end
+
 function handle()
   local uri = params.uri
 
@@ -281,6 +336,8 @@ function handle()
     slug = find_slug(record.uri),
     redirectedFrom = redirected_from,
   }
+
+  game.externalReviews = load_external_reviews(record.externalIds and record.externalIds.steam)
 
   -- Build collections by finding collection records that reference this game
   local backlinks = db.backlinks({

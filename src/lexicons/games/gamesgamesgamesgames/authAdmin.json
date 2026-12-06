@@ -23,6 +23,7 @@
           "inheritAud": true,
           "lxm": [
             "games.gamesgamesgamesgames.putPopularity",
+            "games.gamesgamesgamesgames.putSteamReviews",
             "games.gamesgamesgamesgames.refreshCaches",
             "games.gamesgamesgamesgames.reviewContribution"
           ]

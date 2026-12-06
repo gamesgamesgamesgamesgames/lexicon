@@ -1,0 +1,79 @@
+{
+	"$type": "com.atproto.lexicon.schema",
+	"lexicon": 1,
+	"id": "games.gamesgamesgamesgames.putSteamReviews",
+	"defs": {
+		"main": {
+			"type": "procedure",
+			"description": "Upsert Steam review summaries and Metacritic scores, keyed by Steam app ID. The AppView keeps them outside game records and getGame returns them as externalReviews. Requires admin auth.",
+			"input": {
+				"encoding": "application/json",
+				"schema": {
+					"type": "object",
+					"required": ["games"],
+					"properties": {
+						"games": {
+							"type": "array",
+							"maxLength": 1000,
+							"items": {
+								"type": "ref",
+								"ref": "#gameReviews"
+							}
+						}
+					}
+				}
+			},
+			"output": {
+				"encoding": "application/json",
+				"schema": {
+					"type": "object",
+					"required": ["upserted"],
+					"properties": {
+						"upserted": {
+							"type": "integer",
+							"description": "Number of entries written."
+						}
+					}
+				}
+			}
+		},
+		"gameReviews": {
+			"type": "object",
+			"description": "Review data for one Steam app. Send reviews, metacritic, or both; a part left out keeps its stored value.",
+			"required": ["steamId"],
+			"properties": {
+				"steamId": {
+					"type": "string",
+					"maxLength": 256,
+					"description": "Steam app ID."
+				},
+				"reviews": {
+					"type": "ref",
+					"ref": "#steamReviews"
+				},
+				"metacritic": {
+					"type": "ref",
+					"ref": "#metacritic"
+				}
+			}
+		},
+		"steamReviews": {
+			"type": "object",
+			"required": ["scoreLabel", "score", "count", "percentPositive"],
+			"properties": {
+				"scoreLabel": { "type": "string", "maxLength": 64 },
+				"score": { "type": "integer", "minimum": 1, "maximum": 9 },
+				"count": { "type": "integer", "minimum": 1 },
+				"percentPositive": { "type": "integer", "minimum": 0, "maximum": 100 }
+			}
+		},
+		"metacritic": {
+			"type": "object",
+			"description": "An empty object clears the stored score: Steam no longer lists one.",
+			"properties": {
+				"score": { "type": "integer", "minimum": 1, "maximum": 100 },
+				"url": { "type": "string", "format": "uri", "maxLength": 512 }
+			}
+		}
+	}
+}
