@@ -24,6 +24,19 @@ local CR_NSID = {
 local CR_SUBJECT_URI_TYPE = CR_NSID.rate .. "#subjectUri"
 local CR_INTERVAL_VALUE_TYPE = CR_NSID.scale .. "#intervalValue"
 
+-- Every namespace the ratings proposal is written under. Cartridge writes
+-- CR_NSID's; Tynan's own test app writes the Lexicon Garden one. Both are
+-- read, so a rating counts whichever name its app used. The schemas are the
+-- same apart from the NSID.
+local CR_RATING_NAMESPACES = { "community.lexicon.rating", "garden.lexicon.avid-antelope-359377" }
+
+local CR_RATE_COLLECTIONS = {}
+local CR_INTERVAL_VALUE_TYPES = {}
+for _, ns in ipairs(CR_RATING_NAMESPACES) do
+  table.insert(CR_RATE_COLLECTIONS, ns .. ".rate")
+  CR_INTERVAL_VALUE_TYPES[ns .. ".scale#intervalValue"] = true
+end
+
 -- Cartridge's own scale: 1 = half a star, 10 = five stars. Postgame and
 -- Popfeed store stars x 2 as well, so all three sources share it.
 local CR_SCALE = { min = 1, max = 10 }
@@ -33,7 +46,8 @@ local CR_SCALE = { min = 1, max = 10 }
 --
 -- Each prompt is a record in Cartridge's repo, and its at-uri differs per
 -- HappyView instance, so the uris come from the environment rather than from
--- here: CARTRIDGE_RATING_PROMPTS="overall=at://…,gameplay=at://…". A prompt
+-- here: CARTRIDGE_RATING_PROMPTS="overall=at://…,gameplay=at://…". A uri may
+-- name a prompt in either rating namespace (CR_RATING_NAMESPACES). A prompt
 -- with no uri is neither offered nor counted, so an instance without the
 -- variable still serves Postgame and Popfeed scores.
 local CR_PROMPTS = {
@@ -215,8 +229,8 @@ end
 local function cr_native_rows(game_uri)
   local rows = db.raw(
     "SELECT did, CAST(record AS TEXT) AS record FROM happyview_records " ..
-    "WHERE collection = $1 AND record::jsonb->'subject'->>'uri' = $2 LIMIT " .. CR_ROW_LIMIT,
-    { CR_NSID.rate, game_uri }
+    "WHERE collection IN ($1, $2) AND record::jsonb->'subject'->>'uri' = $3 LIMIT " .. CR_ROW_LIMIT,
+    { CR_RATE_COLLECTIONS[1], CR_RATE_COLLECTIONS[2], game_uri }
   ) or {}
 
   local out = {}
@@ -228,7 +242,7 @@ local function cr_native_rows(game_uri)
       -- A rating is only valid on the prompt's scale: our prompts are all on
       -- the 1-10 interval scale, so anything else is dropped, not coerced.
       if cr_prompt_by_uri(prompt_uri) and value
-        and value["$type"] == CR_INTERVAL_VALUE_TYPE
+        and CR_INTERVAL_VALUE_TYPES[value["$type"]]
         and cr_valid_value(value.value) then
         table.insert(out, {
           did = row.did,

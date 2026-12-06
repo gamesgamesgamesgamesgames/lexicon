@@ -147,6 +147,11 @@ jobs:
       - name: Check generated blocks are current
         run: bun run check:shared
 
+      # Foreign schemas under src/lexicons are index-only. This fails if one
+      # lands in a directory the publish jobs push from.
+      - name: Check publish paths hold only owned namespaces
+        run: bash scripts/publish-lexicons.sh --check src/lexicons/games/gamesgamesgamesgames src/lexicons/dev/cartridge
+
       - name: Set up Lua
         run: sudo apt-get update && sudo apt-get install -y lua5.4
 

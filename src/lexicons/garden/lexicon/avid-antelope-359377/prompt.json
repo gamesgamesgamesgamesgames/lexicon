@@ -1,0 +1,44 @@
+{
+	"$type": "com.atproto.lexicon.schema",
+	"lexicon": 1,
+	"id": "garden.lexicon.avid-antelope-359377.prompt",
+	"defs": {
+		"main": {
+			"key": "tid",
+			"type": "record",
+			"record": {
+				"type": "object",
+				"required": [
+					"text",
+					"scale",
+					"createdAt"
+				],
+				"properties": {
+					"text": {
+						"type": "string",
+						"maxLength": 1024,
+						"description": "The prompt or question text."
+					},
+					"langs": {
+						"type": "array",
+						"items": {
+							"type": "string",
+							"format": "language"
+						},
+						"description": "BCP-47 tag(s) the prompt text is written in."
+					},
+					"scale": {
+						"ref": "com.atproto.repo.strongRef",
+						"type": "ref",
+						"description": "Pointer to the community.lexicon.rating.scale record this prompt is answered on. A prompt is only meaningful with a fixed set of possible answers, so every prompt is bound to exactly one scale."
+					},
+					"createdAt": {
+						"type": "string",
+						"format": "datetime"
+					}
+				}
+			},
+			"description": "A prompt or question that a rating answers, clarifying what aspect of a subject is being evaluated."
+		}
+	}
+}

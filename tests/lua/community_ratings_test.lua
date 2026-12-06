@@ -222,8 +222,11 @@ local function fake_db(state)
     end
 
     local collection = bind[1]
+    local collections = { [bind[1]] = true }
+    local in_list = sql:find("collection IN ($1, $2)", 1, true) ~= nil
+    if in_list then collections[bind[2]] = true end
     for _, row in ipairs(state.records) do
-      if row.collection == collection then
+      if collections[row.collection] then
         local rec = row.record
         local keep = false
         if collection == "at.postgame.game" then
@@ -244,7 +247,9 @@ local function fake_db(state)
           end
         else
           keep = type(rec.subject) == "table" and rec.subject.uri ~= nil
-          if sql:find("did = $2", 1, true) then
+          if in_list then
+            keep = keep and rec.subject.uri == bind[3]
+          elseif sql:find("did = $2", 1, true) then
             keep = keep and row.did == bind[2] and rec.subject.uri == bind[3]
           elseif sql:find("did = $3", 1, true) then
             keep = keep and rec.subject.uri == bind[2] and row.did == bind[3]
@@ -437,6 +442,32 @@ t.test("getScore combines all three sources with per-prompt averages", function(
   t.eq(result.prompts[2].count, 2, "gameplay count")
   t.eq(result.prompts[2].average, "7.0", "gameplay average")
   t.eq(result.prompts[3].count, 0, "unrated story listed with zero")
+end)
+
+t.test("getScore reads ratings written under the Lexicon Garden namespace too", function()
+  local state = new_state()
+  local garden = "garden.lexicon.avid-antelope-359377"
+  local rec = rate(PROMPT.overall, 4)
+  rec.subject["$type"] = garden .. ".rate#subjectUri"
+  rec.value["$type"] = garden .. ".scale#intervalValue"
+  add(state, garden .. ".rate", "did:a", rec)
+  add(state, RATE_NSID, "did:b", rate(PROMPT.overall, 8))
+  local mismatched = rate(PROMPT.overall, 2)
+  mismatched.value["$type"] = "com.example.scale#intervalValue"
+  add(state, RATE_NSID, "did:c", mismatched)
+
+  local cartridge = by_source(run("getScore", state, { params = { uri = GAME_URI } }), "cartridge")
+  t.eq(cartridge.count, 2, "both namespaces; a foreign value type is rejected")
+  t.eq(cartridge.average, "6.0", "(4 + 8) / 2")
+end)
+
+t.test("putRatings writes the community namespace and leaves garden records alone", function()
+  local state = new_state()
+  local garden_uri = add(state, "garden.lexicon.avid-antelope-359377.rate", "did:me", rate(PROMPT.overall, 4))
+  run("putRatings", state, { caller_did = "did:me", input = { subject = GAME_URI, ratings = { { prompt = PROMPT.overall, value = 6 } } } })
+  t.eq(#state.records, 2, "a new community record beside the garden one")
+  t.eq(state.records[1].uri, garden_uri, "garden record untouched")
+  t.eq(state.records[2].collection, RATE_NSID, "written as community.lexicon.rating.rate")
 end)
 
 t.test("getScore for an unknown game answers the empty shape", function()

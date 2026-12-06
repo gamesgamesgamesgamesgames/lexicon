@@ -4,10 +4,53 @@ set -euo pipefail
 # Publish lexicon schemas to an atproto repo via com.atproto.repo.applyWrites.
 #
 # Usage: publish-lexicons.sh <lexicon-dir>
+#        publish-lexicons.sh --check <lexicon-dir>...
+#
+# Only namespaces this repo is the authority for are ever published. Schemas
+# for other namespaces (community.lexicon.*, at.isnot.*, at.postgame.*,
+# social.popfeed.*, garden.lexicon.*) live under src/lexicons so HappyView
+# indexes those records, but publishing them would claim someone else's NSIDs.
+# The script refuses any schema outside OWNED_NAMESPACES. `--check` runs that
+# test alone, without credentials, so CI catches a misplaced file before merge.
 #
 # Required environment variables:
 #   PUBLISH_HANDLE   — handle of the account to publish to
 #   PUBLISH_PASSWORD — app password for authentication
+
+OWNED_NAMESPACES=("games.gamesgamesgamesgames" "dev.cartridge")
+
+is_owned() {
+  local nsid="$1" ns
+  for ns in "${OWNED_NAMESPACES[@]}"; do
+    [[ "$nsid" == "$ns."* ]] && return 0
+  done
+  return 1
+}
+
+# Print every schema under the given dirs whose NSID we don't own.
+find_foreign() {
+  local dir file nsid
+  for dir in "$@"; do
+    while IFS= read -r file; do
+      nsid=$(jq -r '.id // empty' "$file")
+      if [[ -n "$nsid" ]] && ! is_owned "$nsid"; then
+        echo "$file ($nsid)"
+      fi
+    done < <(find "$dir" -name '*.json' -type f | sort)
+  done
+}
+
+if [[ "${1:-}" == "--check" ]]; then
+  shift
+  foreign=$(find_foreign "$@")
+  if [[ -n "$foreign" ]]; then
+    echo "ERROR: these schemas are in a publish path but not in a namespace we own:" >&2
+    echo "$foreign" >&2
+    exit 1
+  fi
+  echo "publish paths hold only owned namespaces (${OWNED_NAMESPACES[*]})"
+  exit 0
+fi
 
 if [[ $# -lt 1 ]]; then
   echo "Usage: $0 <lexicon-dir>" >&2
@@ -28,6 +71,13 @@ fi
 
 if [[ ! -d "$LEXICON_DIR" ]]; then
   echo "ERROR: $LEXICON_DIR is not a directory" >&2
+  exit 1
+fi
+
+foreign=$(find_foreign "$LEXICON_DIR")
+if [[ -n "$foreign" ]]; then
+  echo "ERROR: refusing to publish schemas for namespaces we don't own:" >&2
+  echo "$foreign" >&2
   exit 1
 fi
 
