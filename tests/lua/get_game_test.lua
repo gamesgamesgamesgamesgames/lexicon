@@ -19,6 +19,10 @@ local function run_handler(options)
       end,
       raw = function(sql, bind)
         table.insert(raw_calls, { sql = sql, bind = bind })
+        if sql:find("FROM game_steam_reviews", 1, true) then
+          if options.reviews_error then error(options.reviews_error) end
+          return options.review_rows or {}
+        end
         if sql:find("contributionPatch", 1, true) then
           -- Model the repo filter the query is supposed to carry, so a test can
           -- publish a patch from the wrong repo and see it excluded. A stub that
@@ -142,6 +146,85 @@ end)
 t.test("a missing game is still nil", function()
   local result = run_handler({ params = { uri = "at://did:plc:owner/games.gamesgamesgamesgames.game/missing" } })
   t.eq(result.game, nil, "nil game")
+end)
+
+-- externalReviews (HAP-674) ------------------------------------------------
+
+local STEAM_GAME = { uri = GAME_URI, name = "Portal 2", externalIds = { steam = "620" } }
+
+local function review_row(overrides)
+  local row = {
+    review_score_label = "Overwhelmingly Positive",
+    review_score = 9,
+    review_count = 393800,
+    percent_positive = 98,
+    reviews_updated_at = "2026-12-06T02:00:00Z",
+    reviews_fresh = 1,
+    metacritic_score = 95,
+    metacritic_url = "https://www.metacritic.com/game/pc/portal-2",
+    metacritic_fresh = 1,
+  }
+  for k, v in pairs(overrides or {}) do row[k] = v end
+  return row
+end
+
+local function review_query(result)
+  for _, call in ipairs(result.raw_calls) do
+    if call.sql:find("FROM game_steam_reviews", 1, true) then return call end
+  end
+end
+
+t.test("a game with stored scores returns them as externalReviews", function()
+  local result = run_handler({ params = { uri = GAME_URI }, game = STEAM_GAME, review_rows = { review_row() } })
+  local ext = result.game.externalReviews
+  t.eq(ext.steam.steamId, "620", "steam id")
+  t.eq(ext.steam.scoreLabel, "Overwhelmingly Positive", "label")
+  t.eq(ext.steam.score, 9, "score")
+  t.eq(ext.steam.count, 393800, "count")
+  t.eq(ext.steam.percentPositive, 98, "percent")
+  t.eq(ext.steam.updatedAt, "2026-12-06T02:00:00Z", "updatedAt")
+  t.eq(ext.metacritic.score, 95, "metascore")
+  t.eq(ext.metacritic.url, "https://www.metacritic.com/game/pc/portal-2", "metacritic url")
+  t.eq(review_query(result).bind[1], "620", "looked up by the Steam app ID")
+end)
+
+t.test("stale parts are left out", function()
+  local result = run_handler({ params = { uri = GAME_URI }, game = STEAM_GAME, review_rows = { review_row({ reviews_fresh = 0 }) } })
+  t.eq(result.game.externalReviews.steam, nil, "stale Steam summary")
+  t.eq(result.game.externalReviews.metacritic.score, 95, "fresh Metascore stays")
+
+  result = run_handler({ params = { uri = GAME_URI }, game = STEAM_GAME, review_rows = { review_row({ reviews_fresh = 0, metacritic_fresh = 0 }) } })
+  t.eq(result.game.externalReviews, nil, "nothing fresh, no externalReviews")
+end)
+
+t.test("a cleared Metascore is left out", function()
+  local row = review_row()
+  row.metacritic_score = nil
+  row.metacritic_url = nil
+  local result = run_handler({ params = { uri = GAME_URI }, game = STEAM_GAME, review_rows = { row } })
+  t.eq(result.game.externalReviews.metacritic, nil, "no Metascore")
+  t.eq(result.game.externalReviews.steam.count, 393800, "Steam summary stays")
+end)
+
+t.test("a game without a Steam ID does not query scores", function()
+  local result = run_handler({ params = { uri = GAME_URI }, game = { uri = GAME_URI, name = "Ocarina of Time" } })
+  t.eq(result.game.externalReviews, nil, "no externalReviews")
+  t.eq(review_query(result), nil, "no query")
+end)
+
+t.test("a malformed Steam ID does not query scores", function()
+  local result = run_handler({ params = { uri = GAME_URI }, game = { uri = GAME_URI, name = "X", externalIds = { steam = "620; DROP" } } })
+  t.eq(review_query(result), nil, "no query")
+end)
+
+t.test("a failing score lookup still returns the game", function()
+  local result = run_handler({
+    params = { uri = GAME_URI },
+    game = STEAM_GAME,
+    reviews_error = 'relation "game_steam_reviews" does not exist',
+  })
+  t.eq(result.game.name, "Portal 2", "game still returned")
+  t.eq(result.game.externalReviews, nil, "no externalReviews")
 end)
 
 t.report()

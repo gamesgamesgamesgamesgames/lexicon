@@ -90,4 +90,4 @@ Grant `authAdmin` only to trusted operators. The Pentaract restricts it to speci
 
 ## Pentaract-internal writes
 
-The Pentaract itself writes ranking and cache records via `putPopularity` and `refreshCaches`. This is intentionally not exposed as a third-party permission set. If you find yourself wanting to call these, you're probably writing something that belongs inside the Pentaract rather than as a client app.
+The Pentaract itself writes ranking, review-score and cache records via `putPopularity`, `putSteamReviews` and `refreshCaches`. This is intentionally not exposed as a third-party permission set. If you find yourself wanting to call these, you're probably writing something that belongs inside the Pentaract rather than as a client app.
