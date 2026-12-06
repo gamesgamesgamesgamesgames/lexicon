@@ -1,0 +1,79 @@
+{
+	"$type": "com.atproto.lexicon.schema",
+	"lexicon": 1,
+	"id": "garden.lexicon.avid-antelope-359377.rate",
+	"defs": {
+		"main": {
+			"key": "tid",
+			"type": "record",
+			"record": {
+				"type": "object",
+				"required": [
+					"subject",
+					"prompt",
+					"value",
+					"createdAt"
+				],
+				"properties": {
+					"value": {
+						"refs": [
+							"garden.lexicon.avid-antelope-359377.scale#nominalValue",
+							"garden.lexicon.avid-antelope-359377.scale#ordinalValue",
+							"garden.lexicon.avid-antelope-359377.scale#intervalValue",
+							"garden.lexicon.avid-antelope-359377.scale#ratioValue"
+						],
+						"type": "union",
+						"description": "The chosen value, typed to match the code of the scale referenced by the prompt."
+					},
+					"prompt": {
+						"ref": "com.atproto.repo.strongRef",
+						"type": "ref",
+						"description": "Pointer to a community.lexicon.rating.prompt record. The prompt's scale defines the valid values for this rating."
+					},
+					"subject": {
+						"refs": [
+							"com.atproto.repo.strongRef",
+							"#subjectDid",
+							"#subjectUri"
+						],
+						"type": "union",
+						"description": "The thing being rated: an ATProto record (via strongRef), an ATProto identity (via DID), or an external URI (website, document, etc)."
+					},
+					"createdAt": {
+						"type": "string",
+						"format": "datetime"
+					}
+				}
+			},
+			"description": "A rating of a subject in response to a prompt, answered on the scale the prompt is bound to."
+		},
+		"subjectDid": {
+			"type": "object",
+			"required": [
+				"did"
+			],
+			"properties": {
+				"did": {
+					"type": "string",
+					"format": "did",
+					"description": "The DID of the identity being rated."
+				}
+			},
+			"description": "An ATProto identity as a whole (account, labeler, feed generator service, etc.), not any particular public or permissioned repo belonging to it."
+		},
+		"subjectUri": {
+			"type": "object",
+			"required": [
+				"uri"
+			],
+			"properties": {
+				"uri": {
+					"type": "string",
+					"format": "uri",
+					"maxLength": 2048,
+					"description": "A URI pointing to an external resource (website, document, etc)."
+				}
+			}
+		}
+	}
+}

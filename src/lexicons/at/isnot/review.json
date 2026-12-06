@@ -1,0 +1,155 @@
+{
+	"$type": "com.atproto.lexicon.schema",
+	"lexicon": 1,
+	"id": "at.isnot.review",
+	"defs": {
+		"main": {
+			"type": "record",
+			"key": "tid",
+			"description": "A person's review of one thing: which adjectives it is, and is not. One record per subject and locale per repo; update it rather than creating another. If a repo ever holds more than one review of the same subject in the same locale, merge them into the earliest-created one (tag conflicts: latest updatedAt wins, then direction nearer 0, then positive) and delete the rest.",
+			"record": {
+				"type": "object",
+				"required": [
+					"subject",
+					"tags",
+					"createdAt",
+					"updatedAt"
+				],
+				"properties": {
+					"subject": {
+						"type": "ref",
+						"ref": "#subject",
+						"description": "The thing being tagged, described well enough to display without fetching the referenced record. Readers can decide whether the cid must match for their purposes, or whether the at-uri alone is enough."
+					},
+					"tags": {
+						"type": "array",
+						"minLength": 1,
+						"maxLength": 32,
+						"items": {
+							"type": "ref",
+							"ref": "#tag"
+						},
+						"description": "The adjectives this review applies to the subject. An adjective should appear at most once; readers keep the last entry when it repeats."
+					},
+					"locale": {
+						"type": "string",
+						"format": "language",
+						"description": "The language the whole review is meant to be read in (BCP 47), not the language of any one adjective. Readers may render the sentence in this locale."
+					},
+					"createdAt": {
+						"type": "string",
+						"format": "datetime"
+					},
+					"updatedAt": {
+						"type": "string",
+						"format": "datetime"
+					}
+				}
+			}
+		},
+		"subject": {
+			"type": "object",
+			"required": [
+				"uri",
+				"cid",
+				"title",
+				"type"
+			],
+			"properties": {
+				"uri": {
+					"type": "string",
+					"format": "at-uri",
+					"description": "The atproto record that represents the thing being tagged."
+				},
+				"cid": {
+					"type": "string",
+					"format": "cid",
+					"description": "The uri's cid when this tag was last updated."
+				},
+				"title": {
+					"type": "string",
+					"minGraphemes": 1,
+					"maxGraphemes": 256,
+					"maxLength": 2560,
+					"description": "The name of the thing being tagged, usually copied from a field on the subject record."
+				},
+				"type": {
+					"type": "string",
+					"maxLength": 64,
+					"knownValues": [
+						"movie",
+						"tv-show",
+						"tv-season",
+						"tv-episode",
+						"book",
+						"book-series",
+						"album",
+						"music-track",
+						"music-artist",
+						"video-game",
+						"post",
+						"publication",
+						"app",
+						"web-page",
+						"web-stream",
+						"code-repo"
+					],
+					"description": "The kind of thing the subject is. Open set; add values as lenses support them."
+				},
+				"identifiers": {
+					"type": "array",
+					"maxLength": 32,
+					"items": {
+						"type": "ref",
+						"ref": "#identifier"
+					},
+					"description": "External identifiers for the subject, such as imdbId or isbn13."
+				}
+			}
+		},
+		"identifier": {
+			"type": "object",
+			"required": [
+				"key",
+				"value"
+			],
+			"properties": {
+				"key": {
+					"type": "string",
+					"maxLength": 64
+				},
+				"value": {
+					"type": "string",
+					"maxLength": 512
+				}
+			}
+		},
+		"tag": {
+			"type": "object",
+			"required": [
+				"direction",
+				"adjective"
+			],
+			"properties": {
+				"direction": {
+					"type": "integer",
+					"enum": [
+						-2,
+						-1,
+						0,
+						1,
+						2
+					],
+					"description": "Whether the subject *is* the adjective (1), *is not* the adjective (-1) or, less commonly, *really* is (2), or *really* isn't (-2). A value of zero is an explicit 'no comment', uncertainty, or lack of opinion."
+				},
+				"adjective": {
+					"type": "string",
+					"minGraphemes": 1,
+					"maxGraphemes": 16,
+					"maxLength": 160,
+					"description": "An adjective, in any language, that the subject either is, or is not."
+				}
+			}
+		}
+	}
+}

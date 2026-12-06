@@ -1,0 +1,76 @@
+{
+	"$type": "com.atproto.lexicon.schema",
+	"lexicon": 1,
+	"id": "games.gamesgamesgamesgames.community.getAdjectives",
+	"defs": {
+		"main": {
+			"type": "query",
+			"description": "Get the adjectives people use for a game in their is/not reviews (at.isnot.review), most used first.",
+			"parameters": {
+				"type": "params",
+				"required": ["uri"],
+				"properties": {
+					"uri": {
+						"type": "string",
+						"format": "at-uri",
+						"description": "AT URI of the game record."
+					},
+					"limit": {
+						"type": "integer",
+						"minimum": 1,
+						"maximum": 50,
+						"default": 12,
+						"description": "Maximum number of adjectives to return."
+					}
+				}
+			},
+			"output": {
+				"encoding": "application/json",
+				"schema": {
+					"type": "object",
+					"required": ["adjectives", "reviewers"],
+					"properties": {
+						"adjectives": {
+							"type": "array",
+							"items": {
+								"type": "ref",
+								"ref": "#adjective"
+							}
+						},
+						"reviewers": {
+							"type": "integer",
+							"minimum": 0,
+							"description": "Number of people with an is/not review of the game."
+						}
+					}
+				}
+			}
+		},
+		"adjective": {
+			"type": "object",
+			"required": ["adjective", "is", "isNot", "direction"],
+			"properties": {
+				"adjective": {
+					"type": "string",
+					"maxLength": 160
+				},
+				"is": {
+					"type": "integer",
+					"minimum": 0,
+					"description": "Number of people who say the game is this."
+				},
+				"isNot": {
+					"type": "integer",
+					"minimum": 0,
+					"description": "Number of people who say the game is not this."
+				},
+				"direction": {
+					"type": "string",
+					"maxLength": 16,
+					"knownValues": ["is", "isNot"],
+					"description": "Which way most people lean. A tie counts as 'is'."
+				}
+			}
+		}
+	}
+}

@@ -1,0 +1,292 @@
+{
+	"$type": "com.atproto.lexicon.schema",
+	"lexicon": 1,
+	"id": "community.lexicon.rating.scale",
+	"defs": {
+		"main": {
+			"key": "tid",
+			"type": "record",
+			"record": {
+				"type": "object",
+				"required": [
+					"name",
+					"code",
+					"createdAt"
+				],
+				"properties": {
+					"code": {
+						"refs": [
+							"#nominal",
+							"#ordinal",
+							"#interval",
+							"#ratio"
+						],
+						"type": "union"
+					},
+					"name": {
+						"type": "string",
+						"maxLength": 256
+					},
+					"langs": {
+						"type": "array",
+						"items": {
+							"type": "string",
+							"format": "language"
+						},
+						"description": "BCP-47 tag(s) the name/description/option labels in this scale are written in."
+					},
+					"createdAt": {
+						"type": "string",
+						"format": "datetime"
+					},
+					"description": {
+						"type": "string",
+						"maxLength": 1024
+					},
+					"documentation": {
+						"type": "string",
+						"format": "uri",
+						"maxLength": 1024,
+						"description": "Optional URI linking to further documentation about this scale (e.g. methodology, citations)."
+					}
+				}
+			},
+			"description": "Defines what makes a valid rating value for a scale: the value's shape and measurement level."
+		},
+		"ratio": {
+			"type": "object",
+			"required": [
+				"min",
+				"max",
+				"unitsPerWhole"
+			],
+			"properties": {
+				"max": {
+					"type": "integer"
+				},
+				"min": {
+					"type": "integer"
+				},
+				"unit": {
+					"type": "string",
+					"maxLength": 64
+				},
+				"maxLabel": {
+					"type": "string",
+					"maxLength": 128,
+					"description": "Optional label for the maximum value."
+				},
+				"minLabel": {
+					"type": "string",
+					"maxLength": 128,
+					"description": "Optional label for the minimum value (true absence)."
+				},
+				"maxLabelImage": {
+					"type": "blob",
+					"accept": [
+						"image/*"
+					],
+					"maxSize": 1000000,
+					"description": "Optional image for the maximum endpoint."
+				},
+				"minLabelImage": {
+					"type": "blob",
+					"accept": [
+						"image/*"
+					],
+					"maxSize": 1000000,
+					"description": "Optional image for the minimum endpoint."
+				},
+				"unitsPerWhole": {
+					"type": "integer",
+					"minimum": 1,
+					"description": "Divide the stored integer by this to get the value in `unit`s. Choose min/max directly in the smallest (or coarsest) legal increment so that every integer between min and max is then a valid value."
+				}
+			}
+		},
+		"nominal": {
+			"type": "object",
+			"required": [
+				"options"
+			],
+			"properties": {
+				"options": {
+					"type": "array",
+					"items": {
+						"ref": "#nominalOption",
+						"type": "ref"
+					}
+				}
+			}
+		},
+		"ordinal": {
+			"type": "object",
+			"required": [
+				"options"
+			],
+			"properties": {
+				"options": {
+					"type": "array",
+					"items": {
+						"ref": "#ordinalOption",
+						"type": "ref"
+					}
+				}
+			}
+		},
+		"interval": {
+			"type": "object",
+			"required": [
+				"min",
+				"max",
+				"unitsPerWhole"
+			],
+			"properties": {
+				"max": {
+					"type": "integer"
+				},
+				"min": {
+					"type": "integer"
+				},
+				"unit": {
+					"type": "string",
+					"maxLength": 64
+				},
+				"maxLabel": {
+					"type": "string",
+					"maxLength": 128,
+					"description": "Optional label for the maximum value."
+				},
+				"minLabel": {
+					"type": "string",
+					"maxLength": 128,
+					"description": "Optional label for the minimum value."
+				},
+				"maxLabelImage": {
+					"type": "blob",
+					"accept": [
+						"image/*"
+					],
+					"maxSize": 1000000,
+					"description": "Optional image for the maximum endpoint."
+				},
+				"minLabelImage": {
+					"type": "blob",
+					"accept": [
+						"image/*"
+					],
+					"maxSize": 1000000,
+					"description": "Optional image for the minimum endpoint."
+				},
+				"unitsPerWhole": {
+					"type": "integer",
+					"minimum": 1,
+					"description": "Divide the stored integer by this to get the value in `unit`s. Any positive integer, not just a power of 10. Choose min/max directly in the smallest (or coarsest) legal increment; every integer between min and max is then a valid value, by construction."
+				}
+			}
+		},
+		"ratioValue": {
+			"type": "object",
+			"required": [
+				"value"
+			],
+			"properties": {
+				"value": {
+					"type": "integer"
+				}
+			}
+		},
+		"nominalValue": {
+			"type": "object",
+			"required": [
+				"value"
+			],
+			"properties": {
+				"value": {
+					"type": "string",
+					"maxLength": 64
+				}
+			}
+		},
+		"ordinalValue": {
+			"type": "object",
+			"required": [
+				"value"
+			],
+			"properties": {
+				"value": {
+					"type": "integer"
+				}
+			}
+		},
+		"intervalValue": {
+			"type": "object",
+			"required": [
+				"value"
+			],
+			"properties": {
+				"value": {
+					"type": "integer"
+				}
+			}
+		},
+		"nominalOption": {
+			"type": "object",
+			"required": [
+				"label",
+				"value"
+			],
+			"properties": {
+				"label": {
+					"type": "string",
+					"maxLength": 128
+				},
+				"value": {
+					"type": "string",
+					"maxLength": 64
+				},
+				"labelImage": {
+					"type": "blob",
+					"accept": [
+						"image/*"
+					],
+					"maxSize": 1000000,
+					"description": "Optional image for this option."
+				},
+				"description": {
+					"type": "string",
+					"maxLength": 256
+				}
+			}
+		},
+		"ordinalOption": {
+			"type": "object",
+			"required": [
+				"label",
+				"value"
+			],
+			"properties": {
+				"label": {
+					"type": "string",
+					"maxLength": 128
+				},
+				"value": {
+					"type": "integer",
+					"description": "Rank. Leave gaps for future insertions."
+				},
+				"labelImage": {
+					"type": "blob",
+					"accept": [
+						"image/*"
+					],
+					"maxSize": 1000000,
+					"description": "Optional image for this option."
+				},
+				"description": {
+					"type": "string",
+					"maxLength": 256
+				}
+			}
+		}
+	}
+}
