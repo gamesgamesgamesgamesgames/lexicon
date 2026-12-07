@@ -318,11 +318,18 @@ t.test("getLiveStreams respects the limit", function()
   t.eq(#run(state, { params = { game = GAME_URI, limit = 0 } }).streams, 1, "at least one")
 end)
 
-t.test("getLiveStreams drops a url that isn't https", function()
+t.test("getLiveStreams links canonicalUrl first, then url, and only over https", function()
   local state = new_state()
   add(state, LIVESTREAM, "did:plc:a", stream({ url = "javascript:alert(1)" }))
-  local result = run(state)
-  t.eq(result.streams[1].url, nil, "no url")
+  t.eq(run(state).streams[1].url, nil, "no url")
+
+  state = new_state()
+  add(state, LIVESTREAM, "did:plc:a", stream({ canonicalUrl = "https://watch.example/a" }))
+  t.eq(run(state).streams[1].url, "https://watch.example/a", "canonicalUrl wins")
+
+  state = new_state()
+  add(state, LIVESTREAM, "did:plc:a", stream({ canonicalUrl = "http://watch.example/a" }))
+  t.eq(run(state).streams[1].url, "https://stream.example/streamer", "falls back to url")
 end)
 
 t.test("getLiveStreams without a game answers empty without querying", function()

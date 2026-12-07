@@ -63,7 +63,7 @@
 				"url": {
 					"type": "string",
 					"format": "uri",
-					"description": "Where the stream can be watched, as the record gives it. Only https URLs are returned."
+					"description": "Where the stream can be watched: the record's canonicalUrl, or its url when that is missing. Only https URLs are returned."
 				},
 				"thumb": {
 					"type": "string",

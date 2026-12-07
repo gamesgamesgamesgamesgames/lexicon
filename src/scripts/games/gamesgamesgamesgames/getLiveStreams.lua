@@ -250,8 +250,15 @@ local function ls_view(row, record)
     startedAt = record.createdAt,
     lastSeenAt = record.lastSeenAt,
   }
-  if type(record.url) == "string" and record.url:match("^https://") then
-    view.url = record.url
+  -- canonicalUrl is where the stream is meant to be watched; url is a hint
+  -- for other Streamplace nodes that usually points there too. Only https
+  -- links are passed on, since clients render them as links.
+  for _, field in ipairs({ "canonicalUrl", "url" }) do
+    local candidate = record[field]
+    if type(candidate) == "string" and candidate:match("^https://[^%s]+$") then
+      view.url = candidate
+      break
+    end
   end
   view.thumb = ls_thumb_cid(record)
   return view
