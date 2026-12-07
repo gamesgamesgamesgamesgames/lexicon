@@ -12,6 +12,7 @@ Two kinds of schema live here.
 | `at/postgame/` | Postgame |
 | `community/lexicon/rating/` | Lexicon Community ratings proposal (not yet published by its authority) |
 | `garden/lexicon/avid-antelope-359377/` | The same proposal's Lexicon Garden test namespace |
+| `place/stream/` | Streamplace (MIT), from `lexicons/place/stream/` in streamplace/streamplace |
 | `social/popfeed/` | Popfeed |
 
 Copy these from their authority without edits, so the index validates records as their own apps write them. `scripts/publish-lexicons.sh` refuses any schema outside the owned namespaces, and CI runs its `--check` mode on the publish paths.

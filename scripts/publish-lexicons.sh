@@ -8,7 +8,7 @@ set -euo pipefail
 #
 # Only namespaces this repo is the authority for are ever published. Schemas
 # for other namespaces (community.lexicon.*, at.isnot.*, at.postgame.*,
-# social.popfeed.*, garden.lexicon.*) live under src/lexicons so HappyView
+# social.popfeed.*, garden.lexicon.*, place.stream.*) live under src/lexicons so HappyView
 # indexes those records, but publishing them would claim someone else's NSIDs.
 # The script refuses any schema outside OWNED_NAMESPACES. `--check` runs that
 # test alone, without credentials, so CI catches a misplaced file before merge.
