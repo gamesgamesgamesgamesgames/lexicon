@@ -11,7 +11,7 @@ local function run_handler(games, caller)
   local sandbox = {
     caller_did = caller or ADMIN,
     input = { games = games },
-    env = { ADMIN_DIDS = " " .. ADMIN .. " ,did:plc:other" },
+    env = { ADMIN_DIDS = " " .. ADMIN .. " ,did:plc:other", MAINTENANCE_DIDS = "did:plc:sync" },
     db = {
       raw = function(sql, bind)
         if sql:find("CREATE TABLE IF NOT EXISTS game_steam_reviews", 1, true) then
@@ -38,6 +38,13 @@ t.test("only admins may write", function()
   t.eq(ok, false, "refused")
   t.eq(tostring(err):find("unauthorized", 1, true) ~= nil, true, "unauthorized error")
   t.eq(#calls, 0, "no writes")
+end)
+
+t.test("the maintenance account may write", function()
+  local ok, result, calls = run_handler({ { steamId = "620", reviews = REVIEWS } }, "did:plc:sync")
+  t.eq(ok, true, "accepted")
+  t.eq(result.upserted, 1, "upserted")
+  t.eq(#calls, 1, "one write")
 end)
 
 t.test("an admin call creates the table first; a refused one does not", function()
