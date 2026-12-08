@@ -1,16 +1,19 @@
-local function parse_admin_dids()
+local function did_set(raw)
   local dids = {}
-  local raw = env.ADMIN_DIDS or ""
-  for did in raw:gmatch("[^,]+") do
+  for did in (raw or ""):gmatch("[^,]+") do
     dids[did:match("^%s*(.-)%s*$")] = true
   end
   return dids
 end
 
-local ADMIN_DIDS = parse_admin_dids()
+-- Admins, plus the scheduled sync account in MAINTENANCE_DIDS, which runs the
+-- nightly enrich jobs (as syncWikidata allows it to queue a sync).
+local function may_write(did)
+  return did_set(env.ADMIN_DIDS)[did] == true or did_set(env.MAINTENANCE_DIDS)[did] == true
+end
 
 function handle()
-  if not ADMIN_DIDS[caller_did] then
+  if not may_write(caller_did) then
     error("unauthorized: only admins can update popularity data")
   end
 
