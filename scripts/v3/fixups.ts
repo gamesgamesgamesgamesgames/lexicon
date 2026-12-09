@@ -71,8 +71,70 @@ export function linkedRepoGrants(source: string): string {
   return out.slice(0, insertAt) + GRANT_HELPER + out.slice(insertAt);
 }
 
+const BACKLINKS_HELPER = `
+-- v2's db.backlinks(opts) over happyview.backlinks, for calls whose options
+-- the codemod couldn't read. A nil option is skipped, as v2 ignored it, and
+-- each row comes back as v2 returned it: the record body with \`uri\` on it.
+local __v2_backlinks_lib = require("happyview.backlinks")
+local function __v2_backlinks(opts)
+  local page = __v2_backlinks_lib.to(opts.uri)
+    :collection(opts.collection)
+    :did(opts.did)
+    :limit(opts.limit)
+    :cursor(opts.cursor)
+    :run()
+  for index, row in ipairs(page.records) do
+    local body = row.record
+    body.uri = row.uri
+    page.records[index] = body
+  end
+  return page
+end
+`;
+
+const BACKLINKS_MARKED =
+  /^[ \t]*-- codemod: db\.backlinks has options this rewrite cannot map[^\n]*\n([^\n]*)\bdb\.backlinks\(/gm;
+
+/**
+ * A marked \`db.backlinks(opts)\` whose options are a variable: it calls a
+ * helper that maps v2's five options onto the v3 chain at run time.
+ */
+export function dynamicBacklinks(source: string): string {
+  if (!BACKLINKS_MARKED.test(source)) return source;
+  BACKLINKS_MARKED.lastIndex = 0;
+  const out = source.replace(BACKLINKS_MARKED, (_m, before: string) => `${before}__v2_backlinks(`);
+  return insertAfterRequires(out, BACKLINKS_HELPER);
+}
+
+/** `text` after the file's first run of top-level \`local x = require(...)\` lines. */
+function insertAfterRequires(source: string, text: string): string {
+  const lines = source.split("\n");
+  const first = lines.findIndex((l) => /^local \w+ = require\(/.test(l));
+  if (first < 0) return text.trimStart() + "\n" + source;
+  let last = first;
+  while (last + 1 < lines.length && /^local \w+ = require\(/.test(lines[last + 1])) last++;
+  lines.splice(last + 1, 0, text.replace(/\n$/, ""));
+  return lines.join("\n");
+}
+
+const ATPROTO_LABELS_MARKED =
+  /^[ \t]*-- codemod: atproto has no mechanical equivalent[^\n]*\n(?=[^\n]*\batproto\.get_labels)/gm;
+
+/**
+ * v2's label lookups (\`atproto.get_labels\`, \`atproto.get_labels_batch\`)
+ * keep their names and shapes in \`happyview.atproto\`, so binding the
+ * library is the whole rewrite.
+ */
+export function atprotoLabels(source: string): string {
+  if (!ATPROTO_LABELS_MARKED.test(source)) return source;
+  ATPROTO_LABELS_MARKED.lastIndex = 0;
+  const out = source.replace(ATPROTO_LABELS_MARKED, "");
+  if (/^local atproto = require\("happyview\.atproto"\)$/m.test(out)) return out;
+  return insertAfterRequires(out, 'local atproto = require("happyview.atproto")\n');
+}
+
 export function applyFixups(source: string): string {
-  return linkedRepoGrants(source);
+  return atprotoLabels(dynamicBacklinks(linkedRepoGrants(source)));
 }
 
 /** HappyView's rule for a script's description: the first paragraph of its leading comment. */
