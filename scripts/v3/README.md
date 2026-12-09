@@ -29,7 +29,7 @@ bun scripts/v3/convert.ts --codemod <happyview>/target/debug/happyview-codemod
 
 ## SQL
 
-A v3 tenant has two databases. A read that touches only the record views (`happyview_records`, `happyview_record_refs`, `happyview_records_by_collection`) runs on the network store, which is Postgres, so `sql.ts` leaves its SQL alone. Everything else, meaning Cartridge's own tables and every write, runs on the tenant's SQLite, so `sql.ts` rewrites that SQL for SQLite: `$N` placeholders, `NOW()`, `ILIKE`, casts and `EXTRACT(EPOCH ...)`. HappyView refuses a read that mixes the two; `patches/0001` splits the three that did. Reads of `happyview_jobs` move to `happyview.jobs`.
+A v3 tenant has two databases. A read that touches only the record views (`happyview_records`, `happyview_record_refs`, `happyview_records_by_collection`) runs on the network store, which is Postgres, so `sql.ts` leaves its SQL alone. Everything else, meaning Cartridge's own tables and every write, runs on the tenant's SQLite, so `sql.ts` rewrites that SQL for SQLite: `$N` placeholders, `NOW()`, `ILIKE`, casts and `EXTRACT(EPOCH ...)`. HappyView refuses a read that mixes the two, and a write sees only local rows; `patches/0001` and `0002` split the calls that did either. Reads of `happyview_jobs` move to `happyview.jobs`.
 
 Cartridge's own tables (`slugs`, `external_ids`, `stats_cache` and the rest) aren't created by these scripts. The tenant needs them created, and their rows copied, before the move.
 

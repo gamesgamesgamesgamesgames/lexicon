@@ -10,7 +10,7 @@
 
 const RECORD_VIEW = /\bhappyview_(?:records_by_collection|record_refs|records)\b/i;
 const OTHER_HAPPYVIEW = /\bhappyview_(?!records_by_collection\b|record_refs\b|records\b|labels\b|jobs\b|lexicons\b)[a-z_]+/i;
-const TABLE = /\b(?:FROM|JOIN|INTO|UPDATE|TABLE(?:\s+IF\s+NOT\s+EXISTS)?)\s+([a-z_][a-z0-9_]*)/gi;
+const TABLE = /\b(?:FROM|JOIN|INTO|UPDATE|TABLE(?:\s+IF\s+NOT\s+EXISTS)?)\s+([a-z_][a-z0-9_]*)(?![a-z0-9_]|\s*\()/gi; // a name, not a function
 
 export type SqlSide = "store" | "local" | "mixed" | "refused" | "unknown";
 
@@ -96,7 +96,8 @@ function sideOf(sql: string): SqlSide {
   if (OTHER_HAPPYVIEW.test(sql)) return "refused";
   const tables = [...sql.matchAll(TABLE)].map((m) => m[1]).filter((t) => !RECORD_VIEW.test(t));
   const write = /^\s*(insert|update|delete|create|drop|alter|replace)\b/i.test(sql);
-  if (records && write) return "local"; // writes run locally; claimed-record writes are refused there
+  // A write runs locally, where the record views hold none of the store's records.
+  if (records && write) return "mixed";
   if (records && tables.length) return "mixed";
   if (records) return "store";
   return tables.length || write ? "local" : "unknown";
@@ -134,6 +135,50 @@ export function toSqlite(sql: string, notes: string[]): string {
     if (rx.test(out)) notes.push(`still uses ${what}`);
   }
   return out;
+}
+
+/** The literals of every statement before `before` that assigns or appends to `name`. */
+function assigned(source: string, name: string, before: number): Literal[] {
+  const out: Literal[] = [];
+  const assign = new RegExp(`(?:^|[^.\\w])(?:local\\s+)?${name}\\s*=(?!=)`, "g");
+  for (const a of source.slice(0, before).matchAll(assign)) {
+    const from = a.index! + a[0].length;
+    // To the end of the statement: the next line that doesn't continue it.
+    let to = from;
+    let d = 0;
+    for (let i = from; i < before; i++) {
+      const c = source[i];
+      if (c === '"' || c === "'") i = skipQuoted(source, i) - 1;
+      else if (/^\[=*\[/.test(source.slice(i, i + 8))) i = skipLong(source, i) - 1;
+      else if (c === "(" || c === "{") d++;
+      else if (c === ")" || c === "}") d--;
+      else if (c === "\n" && d <= 0) {
+        const next = source.slice(i + 1).match(/^\s*(\.\.|"|'|\[\[)/);
+        const prev = source.slice(from, i).trimEnd();
+        if (!next && !prev.endsWith("..")) {
+          to = i;
+          break;
+        }
+      }
+      to = i + 1;
+    }
+    out.push(...literals(source, from, to));
+  }
+  return out;
+}
+
+/** The text of the file-scope string constants (`UPPER_CASE`) that `literals` concatenate. */
+function constantsIn(source: string, from: number, to: number, before: number, seen = new Set<string>()): string {
+  const code = source.slice(from, to).replace(/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\[\[[\s\S]*?\]\]/g, "");
+  const parts: string[] = [];
+  for (const [name] of code.matchAll(/\b[A-Z][A-Z0-9_]{2,}\b/g)) {
+    if (seen.has(name)) continue;
+    seen.add(name);
+    const lits = assigned(source, name, before);
+    parts.push(...lits.map((l) => l.body));
+    for (const l of lits) parts.push(constantsIn(source, l.start, l.end, before, seen));
+  }
+  return parts.join(" ");
 }
 
 /**
@@ -177,39 +222,23 @@ export function splitSql(source: string): { text: string; calls: SqlCall[] } {
       // A variable: every string assigned or appended to it earlier in the file.
       via = ident[1];
       const name = via;
-      lits = [];
-      const assign = new RegExp(`(?:^|[^.\\w])(?:local\\s+)?${name}\\s*=(?!=)`, "g");
-      for (const a of source.slice(0, m.index).matchAll(assign)) {
-        const from = a.index! + a[0].length;
-        // To the end of the statement: the next line that doesn't continue it.
-        let to = from;
-        let d = 0;
-        for (let i = from; i < m.index!; i++) {
-          const c = source[i];
-          if (c === '"' || c === "'") i = skipQuoted(source, i) - 1;
-          else if (/^\[=*\[/.test(source.slice(i, i + 8))) i = skipLong(source, i) - 1;
-          else if (c === "(" || c === "{") d++;
-          else if (c === ")" || c === "}") d--;
-          else if (c === "\n" && d <= 0) {
-            const next = source.slice(i + 1).match(/^\s*(\.\.|"|'|\[\[)/);
-            const prev = source.slice(from, i).trimEnd();
-            if (!next && !prev.endsWith("..")) {
-              to = i;
-              break;
-            }
-          }
-          to = i + 1;
-        }
-        lits.push(...literals(source, from, to));
-      }
+      lits = assigned(source, name, m.index!);
     }
-    const sql = lits.map((l) => l.body).join(" ");
+    // Constants spliced into the SQL count for where it runs, but aren't
+    // rewritten here: other calls may share them.
+    const spliced = via ? "" : constantsIn(source, open + 1, argEnd, m.index!);
+    const sql = `${lits.map((l) => l.body).join(" ")} ${spliced}`;
     let side = sideOf(sql);
     const notes: string[] = [];
     if (side === "unknown" && !RECORD_VIEW.test(source)) {
       // Built at run time in a file that never names a record view.
       side = "local";
       notes.push("built at run time; placeholders are `$N` in order, which SQLite binds the same");
+    }
+    if (side === "local" && spliced.trim()) {
+      const left: string[] = [];
+      toSqlite(spliced, left);
+      if (toSqlite(spliced, []) !== spliced || left.length) notes.push("splices in a constant that still has Postgres SQL");
     }
     if (side === "local") {
       const fresh = lits.filter((l) => !done.has(l.start));
