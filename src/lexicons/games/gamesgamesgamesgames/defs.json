@@ -282,7 +282,8 @@
 		"multiplayerMode": {
 			"type": "object",
 			"properties": {
-				"platform": { "type": "string", "maxLength": 128 },
+				"platform": { "type": "string", "maxLength": 128, "description": "Free-text platform name, used when no platform record exists." },
+				"platformUri": { "type": "string", "format": "at-uri", "description": "AT URI of a platform record." },
 				"onlineMax": { "type": "integer" },
 				"offlineMax": { "type": "integer" },
 				"onlineCoopMax": { "type": "integer" },
