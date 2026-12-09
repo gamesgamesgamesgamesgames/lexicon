@@ -65,6 +65,10 @@ local function setup(opts)
     return repo end }
   db = { raw = function(sql, b)
     if sql:find("FROM contribution_deferrals WHERE uri") and sql:find("^SELECT") then
+      -- HappyView's db.raw cannot decode numeric columns (EXTRACT returns numeric).
+      if not (sql:find("::float8 AS age_days", 1, true) and sql:find("::float8 AS since_hours", 1, true)) then
+        error("db.raw query failed: error occurred while decoding column age_days: Any driver does not support the Postgres type NUMERIC")
+      end
       local d = S.deferrals[b[1]]
       if not d then return {} end
       return {{ attempts = tostring(d.attempts), age_days = tostring((S.clock_h - d.first) / 24), since_hours = tostring(S.clock_h - d.last) }}

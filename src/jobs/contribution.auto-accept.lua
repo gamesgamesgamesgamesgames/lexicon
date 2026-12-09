@@ -411,8 +411,9 @@ end
 local function load_deferral(uri)
   local rows = db.raw(
     "SELECT attempts, " ..
-    "EXTRACT(EPOCH FROM (now() - first_deferred_at)) / 86400 AS age_days, " ..
-    "EXTRACT(EPOCH FROM (now() - last_attempt_at)) / 3600 AS since_hours " ..
+    -- EXTRACT returns numeric, which db.raw cannot decode; cast to float8.
+    "(EXTRACT(EPOCH FROM (now() - first_deferred_at)) / 86400)::float8 AS age_days, " ..
+    "(EXTRACT(EPOCH FROM (now() - last_attempt_at)) / 3600)::float8 AS since_hours " ..
     "FROM contribution_deferrals WHERE uri = $1",
     { uri }
   )
