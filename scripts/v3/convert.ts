@@ -187,8 +187,12 @@ function main() {
   write(join(out, "happyview.toml"), toml(converted, out));
   write(join(out, ".gitignore"), ".happyview/\n.env\n");
   const failed = applyPatches(out);
-  // Report where SQL runs as the patches leave it, since they split some queries.
-  for (const c of converted) c.sql = splitSql(readFileSync(join(out, c.target), "utf8")).calls;
+  // Report SQL and markers as the patches leave them.
+  for (const c of converted) {
+    const text = readFileSync(join(out, c.target), "utf8");
+    c.sql = splitSql(text).calls;
+    c.markers = (text.match(/-- codemod:/g) ?? []).length;
+  }
   write(join(out, "CONVERSION.md"), report(converted, failed));
 
   const markers = converted.reduce((n, c) => n + c.markers, 0);

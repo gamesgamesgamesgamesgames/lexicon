@@ -1,0 +1,355 @@
+diff --git i/src/lexicons/dev/cartridge/claims/createClaim.lua w/src/lexicons/dev/cartridge/claims/createClaim.lua
+index 8dbfddf..3064610 100644
+--- i/src/lexicons/dev/cartridge/claims/createClaim.lua
++++ w/src/lexicons/dev/cartridge/claims/createClaim.lua
+@@ -35,8 +35,7 @@ function handle(input, ctx)
+   local space_uri = "at://" .. ctx.caller_did .. "/space/dev.cartridge.claims.space/self"
+   local space = spaces.get(space_uri)
+ 
+-  -- codemod: 'space' is a handle and v3 handles are never nil -- test existence with spaces.info(uri) or linked_repos.list()
+-  if not space then
++  if not spaces.info(space_uri) then
+     space = spaces.get((spaces.create{
+       spaceType = "dev.cartridge.claims.space",
+       skey = "self",
+diff --git i/src/lexicons/dev/cartridge/claims/getClaim.lua w/src/lexicons/dev/cartridge/claims/getClaim.lua
+index 57c3087..6167721 100644
+--- i/src/lexicons/dev/cartridge/claims/getClaim.lua
++++ w/src/lexicons/dev/cartridge/claims/getClaim.lua
+@@ -7,6 +7,58 @@ local spaces = require("happyview.spaces")
+ -- the codemod couldn't read. A nil option is skipped, as v2 ignored it, and
+ -- each row comes back as v2 returned it: the record body with `uri` on it.
+ local __v2_backlinks_lib = require("happyview.backlinks")
++
++-- v3 refuses SQL on space tables; space records are read through
++-- happyview.spaces. Rows keep the v2 shape, with the record as JSON text.
++-- Older ats:// and at:space/ spellings name the same space.
++local function __space_canon(uri)
++  local rest = uri:match("^ats://(.+)$") or uri:match("^at:space/(.+)$")
++  local did, path = (rest or ""):match("^([^/]+)/(.+)$")
++  if did then
++    return "at://" .. did .. "/space/" .. path
++  end
++  return uri
++end
++
++-- The records in one space's collection that keep accepts, as v2 rows.
++local function __space_rows(space_uri, collection, keep, limit)
++  local out = {}
++  local ok, space = pcall(spaces.get, __space_canon(space_uri))
++  if not ok then
++    return out
++  end
++  local cursor
++  repeat
++    local page_ok, page = pcall(function()
++      return space:records{ collection = collection, limit = 100, cursor = cursor }
++    end)
++    if not page_ok or not page then
++      break
++    end
++    for _, r in ipairs(page.records or {}) do
++      if keep(r) then
++        table.insert(out, { uri = r.uri, cid = r.cid, record = json.encode(r.record), author_did = r.author_did })
++        if limit and #out >= limit then
++          return out
++        end
++      end
++    end
++    cursor = page.cursor
++  until not cursor
++  return out
++end
++
++-- One space record by URI, optionally only from the given collection.
++local function __space_record_rows(uri, collection)
++  local canon = __space_canon(uri)
++  local space_uri, record_collection = canon:match("^(at://[^/]+/space/[^/]+/[^/]+)/[^/]+/([^/]+)/[^/]+$")
++  if not space_uri or (collection and record_collection ~= collection) then
++    return {}
++  end
++  return __space_rows(space_uri, record_collection, function(r)
++    return __space_canon(r.uri) == canon
++  end, 1)
++end
+ local function __v2_backlinks(opts)
+   local page = __v2_backlinks_lib.to(opts.uri)
+     :collection(opts.collection)
+@@ -118,10 +170,7 @@ function handle(input, ctx)
+     error("unauthorized")
+   end
+ 
+-  local rows = sql.raw(
+-    "SELECT uri, cid, record FROM happyview_space_records WHERE uri = $1 LIMIT 1",
+-    { uri }
+-  )
++  local rows = __space_record_rows(uri)
+ 
+   if not rows or #rows == 0 then
+     error("claim not found")
+@@ -197,14 +246,9 @@ function handle(input, ctx)
+   end
+ 
+   local space_uri = "at://" .. claimant_did .. "/space/dev.cartridge.claims.space/self"
+-  local review_rows = sql.raw(
+-    "SELECT sr.uri, sr.record FROM happyview_space_records sr " ..
+-    "INNER JOIN happyview_spaces s ON s.id = sr.space_id " ..
+-    "WHERE s.id = (SELECT id FROM happyview_spaces WHERE authority_did = $1 AND type_nsid = 'dev.cartridge.claims.space' AND skey = 'self' LIMIT 1) " ..
+-    "AND sr.collection = 'dev.cartridge.claims.claimReview' " ..
+-    "AND sr.record::jsonb->'claim'->>'uri' = $2 LIMIT 1",
+-    { claimant_did, uri }
+-  )
++  local review_rows = __space_rows(space_uri, "dev.cartridge.claims.claimReview", function(r)
++    return type(r.record.claim) == "table" and r.record.claim.uri == uri
++  end, 1)
+ 
+   if review_rows and #review_rows > 0 then
+     local review_row = review_rows[1]
+diff --git i/src/lexicons/dev/cartridge/claims/listClaims.lua w/src/lexicons/dev/cartridge/claims/listClaims.lua
+index 312be4b..3db2538 100644
+--- i/src/lexicons/dev/cartridge/claims/listClaims.lua
++++ w/src/lexicons/dev/cartridge/claims/listClaims.lua
+@@ -3,6 +3,58 @@ local db = require("happyview.db")
+ local sql = require("happyview.sql")
+ local spaces = require("happyview.spaces")
+ 
++-- v3 refuses SQL on space tables; space records are read through
++-- happyview.spaces. Rows keep the v2 shape, with the record as JSON text.
++-- Older ats:// and at:space/ spellings name the same space.
++local function __space_canon(uri)
++  local rest = uri:match("^ats://(.+)$") or uri:match("^at:space/(.+)$")
++  local did, path = (rest or ""):match("^([^/]+)/(.+)$")
++  if did then
++    return "at://" .. did .. "/space/" .. path
++  end
++  return uri
++end
++
++-- The records in one space's collection that keep accepts, as v2 rows.
++local function __space_rows(space_uri, collection, keep, limit)
++  local out = {}
++  local ok, space = pcall(spaces.get, __space_canon(space_uri))
++  if not ok then
++    return out
++  end
++  local cursor
++  repeat
++    local page_ok, page = pcall(function()
++      return space:records{ collection = collection, limit = 100, cursor = cursor }
++    end)
++    if not page_ok or not page then
++      break
++    end
++    for _, r in ipairs(page.records or {}) do
++      if keep(r) then
++        table.insert(out, { uri = r.uri, cid = r.cid, record = json.encode(r.record), author_did = r.author_did })
++        if limit and #out >= limit then
++          return out
++        end
++      end
++    end
++    cursor = page.cursor
++  until not cursor
++  return out
++end
++
++-- One space record by URI, optionally only from the given collection.
++local function __space_record_rows(uri, collection)
++  local canon = __space_canon(uri)
++  local space_uri, record_collection = canon:match("^(at://[^/]+/space/[^/]+/[^/]+)/[^/]+/([^/]+)/[^/]+$")
++  if not space_uri or (collection and record_collection ~= collection) then
++    return {}
++  end
++  return __space_rows(space_uri, record_collection, function(r)
++    return __space_canon(r.uri) == canon
++  end, 1)
++end
++
+ -- codemod polyfill: v2 row shape over happyview.db; replace with the library API when convenient
+ local __codemod_flat, __codemod_flat_page, __codemod_flat_rows = (function()
+   -- v2 handed a row back as the record body with `uri` written onto it; the
+@@ -199,10 +251,10 @@ function handle(input, ctx)
+       claim_view.contact = record.contact
+     end
+ 
+-    local review_rows = sql.raw(
+-      "SELECT uri, record FROM happyview_space_records WHERE space_id = (SELECT space_id FROM happyview_space_records WHERE uri = $1) AND collection = 'dev.cartridge.claims.claimReview' AND record::jsonb->'claim'->>'uri' = $2 LIMIT 1",
+-      { row.uri, row.uri }
+-    )
++    local claim_space = __space_canon(row.uri):match("^(at://[^/]+/space/[^/]+/[^/]+)/")
++    local review_rows = claim_space and __space_rows(claim_space, "dev.cartridge.claims.claimReview", function(r)
++      return type(r.record.claim) == "table" and r.record.claim.uri == row.uri
++    end, 1) or {}
+ 
+     if review_rows and #review_rows > 0 then
+       local review_record = json.decode(review_rows[1].record)
+diff --git i/src/lexicons/dev/cartridge/claims/migrateClaim.lua w/src/lexicons/dev/cartridge/claims/migrateClaim.lua
+index eae6dbe..5893e85 100644
+--- i/src/lexicons/dev/cartridge/claims/migrateClaim.lua
++++ w/src/lexicons/dev/cartridge/claims/migrateClaim.lua
+@@ -1,6 +1,59 @@
+ local json = require("internal.json")
+ local sql = require("happyview.sql")
+ local jobs = require("happyview.jobs")
++local spaces = require("happyview.spaces")
++
++-- v3 refuses SQL on space tables; space records are read through
++-- happyview.spaces. Rows keep the v2 shape, with the record as JSON text.
++-- Older ats:// and at:space/ spellings name the same space.
++local function __space_canon(uri)
++  local rest = uri:match("^ats://(.+)$") or uri:match("^at:space/(.+)$")
++  local did, path = (rest or ""):match("^([^/]+)/(.+)$")
++  if did then
++    return "at://" .. did .. "/space/" .. path
++  end
++  return uri
++end
++
++-- The records in one space's collection that keep accepts, as v2 rows.
++local function __space_rows(space_uri, collection, keep, limit)
++  local out = {}
++  local ok, space = pcall(spaces.get, __space_canon(space_uri))
++  if not ok then
++    return out
++  end
++  local cursor
++  repeat
++    local page_ok, page = pcall(function()
++      return space:records{ collection = collection, limit = 100, cursor = cursor }
++    end)
++    if not page_ok or not page then
++      break
++    end
++    for _, r in ipairs(page.records or {}) do
++      if keep(r) then
++        table.insert(out, { uri = r.uri, cid = r.cid, record = json.encode(r.record), author_did = r.author_did })
++        if limit and #out >= limit then
++          return out
++        end
++      end
++    end
++    cursor = page.cursor
++  until not cursor
++  return out
++end
++
++-- One space record by URI, optionally only from the given collection.
++local function __space_record_rows(uri, collection)
++  local canon = __space_canon(uri)
++  local space_uri, record_collection = canon:match("^(at://[^/]+/space/[^/]+/[^/]+)/[^/]+/([^/]+)/[^/]+$")
++  if not space_uri or (collection and record_collection ~= collection) then
++    return {}
++  end
++  return __space_rows(space_uri, record_collection, function(r)
++    return __space_canon(r.uri) == canon
++  end, 1)
++end
+ 
+ function handle(input, ctx)
+   local claim_uri = input.claim
+@@ -18,19 +71,13 @@ function handle(input, ctx)
+     error("unauthorized: claim does not belong to caller")
+   end
+ 
+-  local claim_rows = sql.raw(
+-    "SELECT uri, record FROM happyview_space_records WHERE uri = $1 AND collection = 'dev.cartridge.claims.claim' LIMIT 1",
+-    { claim_uri }
+-  )
++  local claim_rows = __space_record_rows(claim_uri, "dev.cartridge.claims.claim")
+   if not claim_rows or #claim_rows == 0 then
+     error("claim not found")
+   end
+   local claim_record = json.decode(claim_rows[1].record)
+ 
+-  local review_rows = sql.raw(
+-    "SELECT uri, record FROM happyview_space_records WHERE uri = $1 AND collection = 'dev.cartridge.claims.claimReview' LIMIT 1",
+-    { review_uri }
+-  )
++  local review_rows = __space_record_rows(review_uri, "dev.cartridge.claims.claimReview")
+   if not review_rows or #review_rows == 0 then
+     error("claimReview not found")
+   end
+diff --git i/src/lexicons/dev/cartridge/claims/reviewClaim.lua w/src/lexicons/dev/cartridge/claims/reviewClaim.lua
+index 12001af..7a8fbc7 100644
+--- i/src/lexicons/dev/cartridge/claims/reviewClaim.lua
++++ w/src/lexicons/dev/cartridge/claims/reviewClaim.lua
+@@ -1,6 +1,59 @@
+ local time = require("internal.time")
+ local sql = require("happyview.sql")
+ local spaces = require("happyview.spaces")
++local json = require("internal.json")
++
++-- v3 refuses SQL on space tables; space records are read through
++-- happyview.spaces. Rows keep the v2 shape, with the record as JSON text.
++-- Older ats:// and at:space/ spellings name the same space.
++local function __space_canon(uri)
++  local rest = uri:match("^ats://(.+)$") or uri:match("^at:space/(.+)$")
++  local did, path = (rest or ""):match("^([^/]+)/(.+)$")
++  if did then
++    return "at://" .. did .. "/space/" .. path
++  end
++  return uri
++end
++
++-- The records in one space's collection that keep accepts, as v2 rows.
++local function __space_rows(space_uri, collection, keep, limit)
++  local out = {}
++  local ok, space = pcall(spaces.get, __space_canon(space_uri))
++  if not ok then
++    return out
++  end
++  local cursor
++  repeat
++    local page_ok, page = pcall(function()
++      return space:records{ collection = collection, limit = 100, cursor = cursor }
++    end)
++    if not page_ok or not page then
++      break
++    end
++    for _, r in ipairs(page.records or {}) do
++      if keep(r) then
++        table.insert(out, { uri = r.uri, cid = r.cid, record = json.encode(r.record), author_did = r.author_did })
++        if limit and #out >= limit then
++          return out
++        end
++      end
++    end
++    cursor = page.cursor
++  until not cursor
++  return out
++end
++
++-- One space record by URI, optionally only from the given collection.
++local function __space_record_rows(uri, collection)
++  local canon = __space_canon(uri)
++  local space_uri, record_collection = canon:match("^(at://[^/]+/space/[^/]+/[^/]+)/[^/]+/([^/]+)/[^/]+$")
++  if not space_uri or (collection and record_collection ~= collection) then
++    return {}
++  end
++  return __space_rows(space_uri, record_collection, function(r)
++    return __space_canon(r.uri) == canon
++  end, 1)
++end
+ 
+ local function get_admin_space_uri()
+   local rows = sql.raw(
+@@ -32,16 +85,12 @@ function handle(input, ctx)
+   end
+ 
+   local space_uri = "at://" .. claimant_did .. "/space/dev.cartridge.claims.space/self"
+-  local space = spaces.get(space_uri)
+-  -- codemod: 'space' is a handle and v3 handles are never nil -- test existence with spaces.info(uri) or linked_repos.list()
+-  if not space then
++  if not spaces.info(space_uri) then
+     error("claimant has no claims space")
+   end
++  local space = spaces.get(space_uri)
+ 
+-  local claim_rows = sql.raw(
+-    "SELECT uri FROM happyview_space_records WHERE uri = $1 AND collection = 'dev.cartridge.claims.claim' LIMIT 1",
+-    { claim_uri }
+-  )
++  local claim_rows = __space_record_rows(claim_uri, "dev.cartridge.claims.claim")
+   if not claim_rows or #claim_rows == 0 then
+     error("claim not found in claimant's space")
+   end
