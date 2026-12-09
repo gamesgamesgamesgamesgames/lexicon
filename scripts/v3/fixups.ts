@@ -133,8 +133,124 @@ export function atprotoLabels(source: string): string {
   return insertAfterRequires(out, 'local atproto = require("happyview.atproto")\n');
 }
 
+const LOAD_MARKER = /^-- codemod: this runs while the script loads[^\n]*$/;
+
+/** Net count of opening brackets on a line, ignoring strings and comments roughly. */
+function bracketDelta(line: string): number {
+  const code = line
+    .replace(/--.*$/, "")
+    .replace(/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'/g, '""');
+  let delta = 0;
+  for (const c of code) {
+    if (c === "{" || c === "(" || c === "[") delta++;
+    else if (c === "}" || c === ")" || c === "]") delta--;
+  }
+  return delta;
+}
+
+interface TopLocal {
+  name: string;
+  start: number;
+  end: number; // inclusive line index
+  marked: boolean;
+}
+
+/**
+ * v2 scripts build constants from \`env\` at file scope, such as the
+ * Meilisearch URL and headers. In v3 \`env\` is \`ctx.env\`, which exists only
+ * once \`handle\` runs. Each such top-level \`local NAME = ...\` is declared
+ * where it was and assigned at the start of \`handle\`, so the functions
+ * beside it still see it. That covers the ones the codemod marked, ones that
+ * call a file-local function reading \`ctx\`, and ones built from either.
+ * They're computed per call rather than once, which is fine for strings and
+ * tables.
+ */
+export function deferLoadTimeLocals(source: string): string {
+  const lines = source.split("\n");
+  const handleAt = lines.findIndex((l) => /^function handle\(/.test(l));
+  if (handleAt < 0) return source;
+
+  // Top-level local functions and what their bodies say.
+  const functions = new Map<string, string>();
+  for (let i = 0; i < lines.length; i++) {
+    const m = lines[i].match(/^local function (\w+)\(/);
+    if (!m) continue;
+    let j = i + 1;
+    while (j < lines.length && !/^end\b/.test(lines[j])) j++;
+    functions.set(m[1], lines.slice(i, j + 1).join("\n"));
+  }
+
+  const locals: TopLocal[] = [];
+  for (let i = 0; i < handleAt; i++) {
+    const m = lines[i].match(/^local (\w+) = /);
+    if (!m) continue;
+    let depth = bracketDelta(lines[i]);
+    let j = i;
+    while (depth > 0 && j + 1 < handleAt) depth += bracketDelta(lines[++j]);
+    locals.push({ name: m[1], start: i, end: j, marked: i > 0 && LOAD_MARKER.test(lines[i - 1]) });
+    i = j;
+  }
+
+  const deferred = new Set<string>();
+  const readsDeferred = (text: string) =>
+    /\bctx\./.test(text) || [...deferred].some((n) => new RegExp(`\\b${n}\\b`).test(text));
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const local of locals) {
+      if (deferred.has(local.name)) continue;
+      const rhs = lines.slice(local.start, local.end + 1).join("\n").replace(/^local \w+ = /, "");
+      const calls = [...rhs.matchAll(/\b(\w+)\(/g)].map((c) => c[1]);
+      if (
+        local.marked ||
+        readsDeferred(rhs) ||
+        calls.some((f) => functions.has(f) && readsDeferred(functions.get(f)!))
+      ) {
+        deferred.add(local.name);
+        grew = true;
+      }
+    }
+  }
+  if (!deferred.size) return source;
+
+  const assignments: string[] = [];
+  const drop = new Set<number>();
+  const replace = new Map<number, string>();
+  for (const local of locals) {
+    if (!deferred.has(local.name)) continue;
+    const text = lines.slice(local.start, local.end + 1).join("\n");
+    // The codemod left marked reads of v2's \`env\` global as they were.
+    assignments.push(text.replace(/^local /, "").replace(/(?<![.\w])env(?=\s*[.[])/g, "ctx.env"));
+    replace.set(local.start, `local ${local.name}`);
+    for (let k = local.start + 1; k <= local.end; k++) drop.add(k);
+    if (local.marked) drop.add(local.start - 1);
+  }
+
+  // After the line that sets the hoisted input and ctx, or at the top of handle.
+  let insertAt = handleAt + 1;
+  for (let k = handleAt + 1; k < lines.length && !/^end\b/.test(lines[k]); k++) {
+    if (/^\s*input, ctx = handle_input, handle_ctx\s*$/.test(lines[k])) {
+      insertAt = k + 1;
+      break;
+    }
+  }
+  const indent = "  ";
+  const block = [
+    `${indent}-- Built from ctx.env, which only exists once handle runs (v3).`,
+    ...assignments.flatMap((a) => a.split("\n").map((l) => indent + l)),
+  ];
+
+  const out: string[] = [];
+  for (let k = 0; k < lines.length; k++) {
+    if (k === insertAt) out.push(...block);
+    if (drop.has(k)) continue;
+    out.push(replace.get(k) ?? lines[k]);
+  }
+  return out.join("\n");
+}
+
 export function applyFixups(source: string): string {
-  return atprotoLabels(dynamicBacklinks(linkedRepoGrants(source)));
+  return deferLoadTimeLocals(atprotoLabels(dynamicBacklinks(linkedRepoGrants(source))));
 }
 
 /** HappyView's rule for a script's description: the first paragraph of its leading comment. */
