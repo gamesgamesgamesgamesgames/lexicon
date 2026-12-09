@@ -35,6 +35,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
+import { jobsTableReads, splitSql, type SqlCall } from "./sql.ts";
 import { applyFixups, leadingDescription, MAX_DESCRIPTION, shortDescription } from "./fixups.ts";
 
 const ROOT = resolve(import.meta.dir, "../..");
@@ -55,6 +56,7 @@ interface Converted {
   description?: string;
   notes: string[];
   markers: number;
+  sql: SqlCall[];
 }
 
 function args(): { out: string; codemod: string } {
@@ -109,9 +111,9 @@ function runCodemod(codemod: string, file: string, kind: Kind, collection?: stri
     .split("\n")
     .map((line) => line.trim())
     .filter(Boolean);
-  const text = applyFixups(run.stdout);
+  const { text, calls } = splitSql(jobsTableReads(applyFixups(run.stdout)));
   const markers = (text.match(/-- codemod:/g) ?? []).length;
-  return { text, notes, markers };
+  return { text, notes, markers, sql: calls };
 }
 
 function main() {
@@ -153,6 +155,7 @@ function main() {
       description: descriptionFor(result.text, lexiconDescription(lexicon)),
       notes: result.notes,
       markers: result.markers,
+      sql: result.sql,
     });
   }
 
@@ -170,6 +173,7 @@ function main() {
       description: descriptionFor(result.text, undefined),
       notes: result.notes,
       markers: result.markers,
+      sql: result.sql,
     });
   }
 
@@ -183,6 +187,8 @@ function main() {
   write(join(out, "happyview.toml"), toml(converted, out));
   write(join(out, ".gitignore"), ".happyview/\n.env\n");
   const failed = applyPatches(out);
+  // Report where SQL runs as the patches leave it, since they split some queries.
+  for (const c of converted) c.sql = splitSql(readFileSync(join(out, c.target), "utf8")).calls;
   write(join(out, "CONVERSION.md"), report(converted, failed));
 
   const markers = converted.reduce((n, c) => n + c.markers, 0);
@@ -261,7 +267,9 @@ function applyPatches(out: string): string[] {
   if (!existsSync(dir)) return [];
   const failed: string[] = [];
   for (const name of readdirSync(dir).filter((n) => n.endsWith(".patch")).sort()) {
-    const run = spawnSync("git", ["apply", "--directory=", "-p1", join(dir, name)], {
+    // `patch`, not `git apply`: out/ sits inside this repo, where git apply
+    // skips paths outside the current directory without saying so.
+    const run = spawnSync("patch", ["-p1", "--forward", "--batch", "--silent", "-i", join(dir, name)], {
       cwd: out,
       encoding: "utf8",
     });
@@ -283,10 +291,34 @@ function report(converted: Converted[], failedPatches: string[]): string {
     `- Handlers: ${converted.length}`,
     `- Markers left: ${converted.reduce((n, c) => n + c.markers, 0)}, in ${converted.filter((c) => c.markers).length} files`,
     `- Patches that failed to apply: ${failedPatches.length ? failedPatches.join(", ") : "none"}`,
+  ];
+  const sides = new Map<string, number>();
+  for (const c of converted) for (const q of c.sql) sides.set(q.side, (sides.get(q.side) ?? 0) + 1);
+  const attention = converted.flatMap((c) =>
+    c.sql
+      .filter((q) => q.side !== "store" && (q.side !== "local" || q.notes.length))
+      .map((q) => `| \`${c.target}:${q.line}\` | ${q.side}${q.via ? ` (via \`${q.via}\`)` : ""} | ${q.notes.join("; ")} |`),
+  );
+  const sqlSection = [
+    "",
+    "## SQL",
+    "",
+    "A read of the record views alone runs on the network store (Postgres) and keeps its SQL. Everything",
+    "else runs on the tenant's SQLite and is rewritten for it. HappyView refuses a read that mixes the two",
+    "(`mixed`) and any other `happyview_*` table (`refused`). `unknown` is SQL this pass couldn't see.",
+    "",
+    ...[...sides].sort().map(([side, n]) => `- ${side}: ${n}`),
+    "",
+    "| Call | Runs | Still to do |",
+    "| --- | --- | --- |",
+    ...attention,
+    "",
+    "## Codemod notes",
     "",
     "| Handler | Kind | Markers | Notes |",
     "| --- | --- | --- | --- |",
   ];
+  lines.push(...sqlSection);
   for (const c of converted) {
     if (!c.markers && !c.notes.length) continue;
     const notes = c.notes.map((n) => n.replace(/\|/g, "\\|")).join("<br>");

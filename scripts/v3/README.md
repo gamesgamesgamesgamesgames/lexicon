@@ -16,7 +16,7 @@ bun scripts/v3/convert.ts --codemod <happyview>/target/debug/happyview-codemod
 <happyview>/target/debug/happyview check out/v3 --plugin <happyview>/tests/fixtures/lua-plugin
 ```
 
-`out/v3/CONVERSION.md` lists every codemod note and the files still marked.
+`out/v3/CONVERSION.md` lists every codemod note, the files still marked, and where each `sql.raw` call runs.
 
 ## Layout
 
@@ -27,6 +27,12 @@ bun scripts/v3/convert.ts --codemod <happyview>/target/debug/happyview-codemod
 | `src/scripts/<nsid>.lua` for a record | `src/lexicons/<nsid>.index.lua` (v2 deployed it as `record.index:<nsid>`) |
 | `src/jobs/<type>.lua` | the same, as `job.run:<type>` |
 
+## SQL
+
+A v3 tenant has two databases. A read that touches only the record views (`happyview_records`, `happyview_record_refs`, `happyview_records_by_collection`) runs on the network store, which is Postgres, so `sql.ts` leaves its SQL alone. Everything else, meaning Cartridge's own tables and every write, runs on the tenant's SQLite, so `sql.ts` rewrites that SQL for SQLite: `$N` placeholders, `NOW()`, `ILIKE`, casts and `EXTRACT(EPOCH ...)`. HappyView refuses a read that mixes the two; `patches/0001` splits the three that did. Reads of `happyview_jobs` move to `happyview.jobs`.
+
+Cartridge's own tables (`slugs`, `external_ids`, `stats_cache` and the rest) aren't created by these scripts. The tenant needs them created, and their rows copied, before the move.
+
 ## Patches
 
-Each `patches/NNNN-<what>.patch` is a `git diff` against `out/v3/` as the steps before it leave it, applied in name order. To add one: run the script, edit `out/v3/`, then `git -C out/v3 diff` (after a `git init` and a commit of the generated tree) into the next number.
+Each `patches/NNNN-<what>.patch` is a `git diff` against `out/v3/` as the steps before it leave it, applied in name order with `patch -p1`. To add one: run the script, edit `out/v3/`, then `git -C out/v3 diff` (after a `git init` and a commit of the generated tree) into the next number.

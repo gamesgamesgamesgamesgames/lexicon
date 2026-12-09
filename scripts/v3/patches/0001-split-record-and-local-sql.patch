@@ -1,0 +1,160 @@
+diff --git i/src/jobs/contribution.auto-accept.lua w/src/jobs/contribution.auto-accept.lua
+index 3abb468..38fbd3e 100644
+--- i/src/jobs/contribution.auto-accept.lua
++++ w/src/jobs/contribution.auto-accept.lua
+@@ -433,7 +433,6 @@ end
+ local function load_deferral(uri)
+   local rows = sql.raw(
+     "SELECT attempts, " ..
+-    -- EXTRACT returns numeric, which db.raw cannot decode; cast to float8.
+     "((julianday('now') - julianday(first_deferred_at)) * 86400.0 / 86400) AS age_days, " ..
+     "((julianday('now') - julianday(last_attempt_at)) * 86400.0 / 3600) AS since_hours " ..
+     "FROM contribution_deferrals WHERE uri = ?1",
+@@ -814,10 +813,28 @@ local SWEEP_ACTIONABLE =
+       "AND g.collection = 'games.gamesgamesgamesgames.game')) "
+ 
+ -- A deferral is due when its retry spacing has passed or either cap is reached.
++-- Deferrals live in the tenant's own SQLite, apart from the records, which the
++-- network store serves; v3 refuses one query across both, so the sweep reads
++-- them separately.
+ local DEFERRAL_DUE =
+-  "(d.last_attempt_at <= now() - ($3 * interval '1 hour') " ..
+-  "OR d.attempts >= $4 " ..
+-  "OR d.first_deferred_at <= now() - ($5 * interval '1 day'))"
++  "((julianday('now') - julianday(d.last_attempt_at)) * 24 >= ?1 " ..
++  "OR d.attempts >= ?2 " ..
++  "OR (julianday('now') - julianday(d.first_deferred_at)) >= ?3)"
++
++-- The deferred URIs that are due (or, with due = false, not yet due), oldest
++-- deferral first.
++local function deferred_uris(due, retry_hours, max_attempts, max_days)
++  local rows = sql.raw(
++    "SELECT d.uri FROM contribution_deferrals d WHERE " .. (due and "" or "NOT ") .. DEFERRAL_DUE ..
++    " ORDER BY d.first_deferred_at",
++    { retry_hours, max_attempts, max_days }
++  ) or {}
++  local uris = {}
++  for _, row in ipairs(rows) do
++    table.insert(uris, row.uri)
++  end
++  return uris
++end
+ 
+ local function sweep_dids(input_value)
+   local dids = auto_accept_did_list()
+@@ -893,32 +910,42 @@ local function sweep(input_value, opts)
+   -- 1. Deferrals that are due, oldest deferral first. The first job of a
+   --    sweep chain does this; the jobs it chains to only continue the scan.
+   if not input_value.continued then
+-    local due = sql.raw(
+-      "SELECT c.uri FROM happyview_records c " ..
+-      "JOIN contribution_deferrals d ON d.uri = c.uri " ..
+-      "WHERE " .. SWEEP_ACTIONABLE .. "AND " .. DEFERRAL_DUE .. " " ..
+-      "AND COALESCE(c.record::jsonb->>'createdAt', '') >= $7 " ..
+-      "ORDER BY d.first_deferred_at LIMIT $6",
+-      { dids, ctx.env.PENTARACT_DID, retry_hours, max_attempts, max_days, limit, since }
+-    )
+-    for _, row in ipairs(due or {}) do
+-      if ctx.job.should_stop() then
++    local due_uris = deferred_uris(true, retry_hours, max_attempts, max_days)
++    local actionable = {}
++    if #due_uris > 0 then
++      local found = sql.raw(
++        "SELECT c.uri FROM happyview_records c " ..
++        "WHERE c.uri = ANY(string_to_array($3, ' ')) AND " .. SWEEP_ACTIONABLE ..
++        "AND COALESCE(c.record::jsonb->>'createdAt', '') >= $4",
++        { dids, ctx.env.PENTARACT_DID, table.concat(due_uris, " "), since }
++      )
++      for _, row in ipairs(found or {}) do
++        actionable[row.uri] = true
++      end
++    end
++    local handled = 0
++    for _, uri in ipairs(due_uris) do
++      if handled >= limit or ctx.job.should_stop() then
+         break
+       end
+-      handle_row(row.uri)
++      if actionable[uri] then
++        handle_row(uri)
++        handled = handled + 1
++      end
+     end
+   end
+ 
+   -- 2. Everything else that is actionable, oldest first, so that even without
+   --    the supersede check an older change never lands last.
++  local waiting = deferred_uris(false, retry_hours, max_attempts, max_days)
+   local rows = sql.raw(
+     "SELECT c.uri, COALESCE(c.record::jsonb->>'createdAt', '') AS created FROM happyview_records c " ..
+     "WHERE " .. SWEEP_ACTIONABLE ..
+-    "AND NOT EXISTS (SELECT 1 FROM contribution_deferrals d WHERE d.uri = c.uri AND NOT " .. DEFERRAL_DUE .. ") " ..
+-    "AND (COALESCE(c.record::jsonb->>'createdAt', ''), c.uri) > ($6, $7) " ..
+-    "AND COALESCE(c.record::jsonb->>'createdAt', '') >= $9 " ..
+-    "ORDER BY COALESCE(c.record::jsonb->>'createdAt', ''), c.uri LIMIT $8",
+-    { dids, ctx.env.PENTARACT_DID, retry_hours, max_attempts, max_days, after_created, after_uri, limit, since }
++    "AND NOT (c.uri = ANY(string_to_array($3, ' '))) " ..
++    "AND (COALESCE(c.record::jsonb->>'createdAt', ''), c.uri) > ($4, $5) " ..
++    "AND COALESCE(c.record::jsonb->>'createdAt', '') >= $7 " ..
++    "ORDER BY COALESCE(c.record::jsonb->>'createdAt', ''), c.uri LIMIT $6",
++    { dids, ctx.env.PENTARACT_DID, table.concat(waiting, " "), after_created, after_uri, limit, since }
+   )
+ 
+   local last = input_value.after
+diff --git i/src/jobs/slugs.backfill.lua w/src/jobs/slugs.backfill.lua
+index 5fad249..6488e3c 100644
+--- i/src/jobs/slugs.backfill.lua
++++ w/src/jobs/slugs.backfill.lua
+@@ -237,15 +237,43 @@ local function next_chunk(input_value, budget)
+     end
+     return rows
+   end
+-  local rows = sql.raw(
+-    "SELECT r.uri, r.record::jsonb->>'name' AS name FROM happyview_records r " ..
+-    "WHERE r.collection = $1 AND r.uri > $2 " ..
+-    "AND NOT EXISTS (SELECT 1 FROM slugs s WHERE s.uri = r.uri) " ..
+-    "ORDER BY r.uri LIMIT " .. tostring(math.floor(limit)),
+-    { GAME_NSID, input_value.after or "" }
+-  ) or {}
+-  for _, row in ipairs(rows) do
+-    row.found = true
++  -- Games come from the network store and slugs from the tenant's SQLite, and
++  -- v3 refuses one query across both: page through games and drop the ones
++  -- that already have a slug, until the chunk is full or the games run out.
++  local rows = {}
++  local after = input_value.after or ""
++  local page = math.floor(limit)
++  while #rows < limit do
++    local games = sql.raw(
++      "SELECT r.uri, r.record::jsonb->>'name' AS name FROM happyview_records r " ..
++      "WHERE r.collection = $1 AND r.uri > $2 " ..
++      "ORDER BY r.uri LIMIT " .. tostring(page),
++      { GAME_NSID, after }
++    ) or {}
++    if #games == 0 then
++      break
++    end
++    local uris = {}
++    for _, game in ipairs(games) do
++      table.insert(uris, game.uri)
++    end
++    local slugged = {}
++    for _, s in ipairs(sql.raw(
++      "SELECT uri FROM slugs WHERE uri IN (SELECT value FROM json_each(?1))",
++      { json.encode(uris) }
++    ) or {}) do
++      slugged[s.uri] = true
++    end
++    for _, game in ipairs(games) do
++      if not slugged[game.uri] and #rows < limit then
++        game.found = true
++        table.insert(rows, game)
++      end
++    end
++    after = games[#games].uri
++    if #games < page then
++      break
++    end
+   end
+   return rows
+ end
