@@ -282,11 +282,13 @@ function handle()
     if not uri then return { game = nil } end
   end
 
-  -- Redirect resolution: check if this URI has been redirected
+  -- Redirect resolution: check if this URI has been redirected. Only a
+  -- redirect stored in the repo that held the original record counts.
   local redirected_from = nil
-  local redirect_rows = db.raw(
-    "SELECT record FROM happyview_records WHERE collection = 'games.gamesgamesgamesgames.redirect' AND record::jsonb->>'sourceUri' = $1 LIMIT 1",
-    { uri }
+  local source_did = uri:match("^at://([^/]+)/")
+  local redirect_rows = source_did and db.raw(
+    "SELECT record FROM happyview_records WHERE collection = 'games.gamesgamesgamesgames.redirect' AND record::jsonb->>'sourceUri' = $1 AND did = $2 LIMIT 1",
+    { uri, source_did }
   )
   if redirect_rows and #redirect_rows > 0 then
     redirected_from = uri
