@@ -15,6 +15,7 @@ local function run_handler(options)
     db = {
       get = function(uri)
         if uri == GAME_URI then return options.game end
+        if options.games and options.games[uri] then return options.games[uri] end
         return options.platforms and options.platforms[uri] or nil
       end,
       raw = function(sql, bind)
@@ -22,6 +23,17 @@ local function run_handler(options)
         if sql:find("FROM game_steam_reviews", 1, true) then
           if options.reviews_error then error(options.reviews_error) end
           return options.review_rows or {}
+        end
+        if sql:find("games.gamesgamesgamesgames.redirect", 1, true) then
+          -- Model the query's filters: the source URI, plus the repo when the
+          -- query binds one.
+          local matched = {}
+          for _, row in ipairs(options.redirect_rows or {}) do
+            if row.record.sourceUri == bind[1] and (bind[2] == nil or row.did == bind[2]) then
+              table.insert(matched, row)
+            end
+          end
+          return matched
         end
         if sql:find("contributionPatch", 1, true) then
           -- Model the repo filter the query is supposed to carry, so a test can
@@ -141,6 +153,46 @@ t.test("a patch that replaces releases leaves the stored releases alone", functi
   t.eq(#stored.releases, 1, "the stored releases array is untouched")
   t.eq(stored.releases[1].platformUri, "at://did:plc:p/games.gamesgamesgamesgames.platform/1", "still the stored platform")
   t.eq(stored.releases[1].platform, nil, "and nothing was written into it")
+end)
+
+local OLD_URI = "at://did:plc:old/games.gamesgamesgamesgames.game/1"
+
+local function redirect(did)
+  return {
+    did = did,
+    record = { sourceUri = OLD_URI, targetUri = GAME_URI },
+  }
+end
+
+t.test("a redirect from the source record's repo is followed", function()
+  local result = run_handler({
+    params = { uri = OLD_URI },
+    game = { uri = GAME_URI, name = "Moved" },
+    redirect_rows = { redirect("did:plc:old") },
+  })
+  t.eq(result.game.name, "Moved", "resolved to the target")
+  t.eq(result.game.redirectedFrom, OLD_URI, "redirectedFrom")
+end)
+
+t.test("a redirect from another repo is not followed", function()
+  local result = run_handler({
+    params = { uri = OLD_URI },
+    game = { uri = GAME_URI, name = "Moved" },
+    games = { [OLD_URI] = { uri = OLD_URI, name = "Original" } },
+    redirect_rows = { redirect("did:plc:other") },
+  })
+  t.eq(result.game.name, "Original", "stayed on the source record")
+  t.eq(result.game.redirectedFrom, nil, "no redirectedFrom")
+
+  local redirect_call = nil
+  for _, call in ipairs(result.raw_calls) do
+    if call.sql:find("games.gamesgamesgamesgames.redirect", 1, true) then
+      redirect_call = call
+    end
+  end
+  t.truthy(redirect_call, "a redirect query ran")
+  t.truthy(redirect_call.sql:find("did = $2", 1, true), "the query carries the repo filter")
+  t.eq(redirect_call.bind[2], "did:plc:old", "bound to the source URI's DID")
 end)
 
 t.test("a missing game is still nil", function()

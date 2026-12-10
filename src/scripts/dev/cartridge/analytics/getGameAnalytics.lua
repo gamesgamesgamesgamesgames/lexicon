@@ -160,7 +160,7 @@ local function uri_history(uri)
     local next_frontier = {}
     for _, target in ipairs(frontier) do
       local rows = db.raw(
-        "SELECT record FROM happyview_records " ..
+        "SELECT did, record FROM happyview_records " ..
         "WHERE collection = 'games.gamesgamesgamesgames.redirect' " ..
         "AND record::jsonb->>'targetUri' = $1",
         { target }
@@ -168,6 +168,11 @@ local function uri_history(uri)
       for _, row in ipairs(rows or {}) do
         local ok, rec = pcall(json.decode, row.record)
         local source = ok and type(rec) == "table" and rec.sourceUri or nil
+        -- Only a redirect stored in the repo that held the original record
+        -- counts.
+        if type(source) == "string" and owner_of(source) ~= row.did then
+          source = nil
+        end
         if source and not seen[source] then
           seen[source] = true
           uris[#uris + 1] = source
