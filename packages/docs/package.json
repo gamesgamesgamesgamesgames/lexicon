@@ -16,7 +16,8 @@
   },
   "dependencies": {
     "@happyview/lex-agent": "^1.0.1",
-    "@happyview/oauth-client-browser": "^1.1.0",
+    "@happyview/oauth-client": "^1.4.3",
+    "@happyview/oauth-client-browser": "^1.4.4",
     "@lexicon/design-system": "workspace:*",
     "fumadocs-core": "^14.0.0",
     "fumadocs-mdx": "^11.0.0",

@@ -29,7 +29,8 @@
       "version": "0.0.0",
       "dependencies": {
         "@happyview/lex-agent": "^1.0.1",
-        "@happyview/oauth-client-browser": "^1.1.0",
+        "@happyview/oauth-client": "^1.4.3",
+        "@happyview/oauth-client-browser": "^1.4.4",
         "@lexicon/design-system": "workspace:*",
         "fumadocs-core": "^14.0.0",
         "fumadocs-mdx": "^11.0.0",
@@ -195,9 +196,9 @@
 
     "@happyview/lex-agent": ["@happyview/lex-agent@1.0.1", "", { "dependencies": { "@happyview/oauth-client": "^1.0.0" }, "peerDependencies": { "@atproto/lex": ">=0.0.20" } }, "sha512-2kHaU8P7ahvX9drBG+Y3Yf2NOb6kb8Gl6Vx/ZpgXS1ASww9e8qATGcCHkupBulyXaT//qf3q1nljt1FBTulVvA=="],
 
-    "@happyview/oauth-client": ["@happyview/oauth-client@1.0.1", "", { "dependencies": { "@atproto/jwk": "^0.6.0", "@atproto/jwk-webcrypto": "^0.2.0" } }, "sha512-mSmpygKu9VM1mVJXHdqUHCGy08ljwDEatQ2ZMBCuhcloktaC46MgmzVjJcpmFozo6QwIJ5am/o+vzKeJZYsrpA=="],
+    "@happyview/oauth-client": ["@happyview/oauth-client@1.4.3", "", { "dependencies": { "@atproto/jwk": "^0.6.0", "@atproto/jwk-webcrypto": "^0.2.0" } }, "sha512-T3NMIVFxd4R2l6XWoEzaeVcsGzxlshbGJkLNMbIktl4Q/6B7uJWz49VKBgTBdnKcJMjVwUnElvAvb12jruq1/g=="],
 
-    "@happyview/oauth-client-browser": ["@happyview/oauth-client-browser@1.1.0", "", { "dependencies": { "@atproto-labs/did-resolver": "^0.2.6", "@atproto-labs/handle-resolver": "^0.3.6", "@atproto/did": "^0.3.0", "@happyview/oauth-client": "^1.0.1" } }, "sha512-hb7l/TgI+OFDAAGT0g562SFkusWpJVqY5Xq18dx7azBuCdXw/PFSggmvN7ySop6nhHTQ2mEjYoIltgCeSwQ6TA=="],
+    "@happyview/oauth-client-browser": ["@happyview/oauth-client-browser@1.4.4", "", { "dependencies": { "@atproto-labs/did-resolver": "^0.2.6", "@atproto-labs/handle-resolver": "^0.3.6", "@atproto/did": "^0.3.0", "@happyview/oauth-client": "^1.4.2" } }, "sha512-1N9Lj3JYuGnrOc2CtI4OwnaSnN4hTZapKJc+pYOZ5kFXAc9Ik5QoqVkvpwa3qCWs+ItImeXbUq4owpI7s4OqOw=="],
 
     "@humanfs/core": ["@humanfs/core@0.19.1", "", {}, "sha512-5DyQ4+1JEUzejeK1JGICcideyfUbGixgS9jNgex5nqkW+cY7WZhxBigmieN5Qnw9ZosSNVC9KQKyb+GUaGyKUA=="],
 
@@ -1482,6 +1483,8 @@
     "@atproto/repo/zod": ["zod@3.25.76", "", {}, "sha512-gzUt/qt81nXsFGKIFcC3YnfEAx5NkunCfnDlvuBSSFS02bcXu4Lmea0AFIUwbLWxWPx3d9p8S5QoaujKcNQxcQ=="],
 
     "@eslint-community/eslint-utils/eslint-visitor-keys": ["eslint-visitor-keys@3.4.3", "", {}, "sha512-wpc+LXeiyiisxPlEkUzU6svyS1frIO3Mgxj1fdy7Pm8Ygzguax2N3Fa/D/ag1WqbOprdI+uY6wMUl8/a2G+iag=="],
+
+    "@happyview/lex-agent/@happyview/oauth-client": ["@happyview/oauth-client@1.0.1", "", { "dependencies": { "@atproto/jwk": "^0.6.0", "@atproto/jwk-webcrypto": "^0.2.0" } }, "sha512-mSmpygKu9VM1mVJXHdqUHCGy08ljwDEatQ2ZMBCuhcloktaC46MgmzVjJcpmFozo6QwIJ5am/o+vzKeJZYsrpA=="],
 
     "@next/eslint-plugin-next/fast-glob": ["fast-glob@3.3.1", "", { "dependencies": { "@nodelib/fs.stat": "^2.0.2", "@nodelib/fs.walk": "^1.2.3", "glob-parent": "^5.1.2", "merge2": "^1.3.0", "micromatch": "^4.0.4" } }, "sha512-kNFPyjhh5cKjrUltxs+wFx+ZkbRaxxmZ+X0ZU31SOsxCEtP9VPgtq2teZw1DebupL5GmDaNQ6yKMMVcM41iqDg=="],
 
