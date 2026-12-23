@@ -1,0 +1,129 @@
+diff --git i/src/jobs/search.publisher-counts.lua w/src/jobs/search.publisher-counts.lua
+index 9913946..e5a543a 100644
+--- i/src/jobs/search.publisher-counts.lua
++++ w/src/jobs/search.publisher-counts.lua
+@@ -6,9 +6,9 @@
+ -- Only the catalogue's own credits count (records in PENTARACT_DID's repo).
+ -- A credit whose roles is missing or not an array counts as no roles.
+ --
+--- One statement: it counts the org.credit records with the publisher role,
+--- writes only the counts that changed, and removes organizations that no
+--- longer publish anything. A dry run reports the same numbers without writing.
++-- It counts the org.credit records with the publisher role, writes only the
++-- counts that changed, and removes organizations that no longer publish
++-- anything. A dry run reports the same numbers without writing.
+ --
+ -- Input:
+ --   dryRun   count only
+@@ -31,27 +31,59 @@ function handle(input, ctx)
+   end
+   local input_value = input or {}
+   local dry_run = input_value.dryRun == true
+-  local rows
+-  if dry_run then
+-    rows = sql.raw(
+-      "WITH counts AS (" .. COUNTS .. ") SELECT COUNT(*) AS publishers, COUNT(*) FILTER (WHERE games >= 10) AS established, " ..
+-      "(SELECT COUNT(*) FROM counts c LEFT JOIN publisher_counts p ON p.org_uri = c.org_uri WHERE p.games IS DISTINCT FROM c.games) AS changed, " ..
+-      "(SELECT COUNT(*) FROM publisher_counts p WHERE NOT EXISTS (SELECT 1 FROM counts c WHERE c.org_uri = p.org_uri)) AS removed FROM counts",
+-      { CREDIT_NSID, catalogue }
+-    )
+-  else
+-    rows = sql.raw(
+-      "WITH counts AS (" .. COUNTS .. "), " ..
+-      "del AS (DELETE FROM publisher_counts p WHERE NOT EXISTS (SELECT 1 FROM counts c WHERE c.org_uri = p.org_uri) RETURNING 1), " ..
+-      "up AS (INSERT INTO publisher_counts (org_uri, games, updated_at) SELECT org_uri, games, NOW() FROM counts " ..
+-      "ON CONFLICT (org_uri) DO UPDATE SET games = EXCLUDED.games, updated_at = EXCLUDED.updated_at " ..
+-      "WHERE publisher_counts.games IS DISTINCT FROM EXCLUDED.games RETURNING 1) " ..
+-      "SELECT (SELECT COUNT(*) FROM counts) AS publishers, (SELECT COUNT(*) FROM counts WHERE games >= 10) AS established, " ..
+-      "(SELECT COUNT(*) FROM up) AS changed, (SELECT COUNT(*) FROM del) AS removed",
+-      { CREDIT_NSID, catalogue }
+-    )
++  -- The credits are on the network store and publisher_counts is in the
++  -- tenant's SQLite, and v3 refuses one statement across both, so the counts
++  -- are read from the store and compared here.
++  local counts = {}
++  local publishers, established = 0, 0
++  for _, row in ipairs(sql.raw(COUNTS, { CREDIT_NSID, catalogue }) or {}) do
++    local games = tonumber(row.games) or 0
++    counts[row.org_uri] = games
++    publishers = publishers + 1
++    if games >= 10 then
++      established = established + 1
++    end
+   end
+-  local r = rows and rows[1] or {}
++  local stored = {}
++  for _, row in ipairs(sql.raw("SELECT org_uri, games FROM publisher_counts", {}) or {}) do
++    stored[row.org_uri] = tonumber(row.games)
++  end
++  local changed, removed = {}, {}
++  for org_uri, games in pairs(counts) do
++    if stored[org_uri] ~= games then
++      table.insert(changed, { org_uri = org_uri, games = games })
++    end
++  end
++  for org_uri in pairs(stored) do
++    if counts[org_uri] == nil then
++      table.insert(removed, org_uri)
++    end
++  end
++  if not dry_run then
++    for start = 1, #removed, 500 do
++      local batch = {}
++      for i = start, math.min(#removed, start + 499) do
++        table.insert(batch, removed[i])
++      end
++      sql.raw(
++        "DELETE FROM publisher_counts WHERE org_uri IN (SELECT value FROM json_each(?1))",
++        { json.encode(batch) }
++      )
++    end
++    for start = 1, #changed, 500 do
++      local batch = {}
++      for i = start, math.min(#changed, start + 499) do
++        table.insert(batch, changed[i])
++      end
++      sql.raw(
++        "INSERT INTO publisher_counts (org_uri, games, updated_at) " ..
++        "SELECT json_extract(value, '$.org_uri'), json_extract(value, '$.games'), datetime('now') FROM json_each(?1) WHERE 1 " ..
++        "ON CONFLICT (org_uri) DO UPDATE SET games = excluded.games, updated_at = excluded.updated_at",
++        { json.encode(batch) }
++      )
++    end
++  end
++  local r = { publishers = publishers, established = established, changed = #changed, removed = #removed }
+   local out = {
+     dryRun = dry_run,
+     publishers = tonumber(r.publishers) or 0,
+diff --git i/src/lexicons/games/gamesgamesgamesgames/acceptContribution.lua w/src/lexicons/games/gamesgamesgamesgames/acceptContribution.lua
+index 0a66b58..da49986 100644
+--- i/src/lexicons/games/gamesgamesgamesgames/acceptContribution.lua
++++ w/src/lexicons/games/gamesgamesgamesgames/acceptContribution.lua
+@@ -1340,9 +1340,8 @@ local function withdraw_patch(contribution_uri, subject)
+ 
+   -- Drop it from the index regardless: the decision has been made and the
+   -- patch must not resurface even if the PDS delete failed.
+-  pcall(function()
+-    sql.raw("DELETE FROM happyview_records WHERE uri = $1", { patch_uri })
+-  end)
++  -- (v3: the record views are read-only to SQL; the index has its own call.)
++  pcall(record.delete_local, patch_uri)
+ 
+   -- The decision and any merge are already committed, so a failed reindex must
+   -- not fail the call: the owner would see an error for something that
+diff --git i/src/lexicons/games/gamesgamesgamesgames/declineContribution.lua w/src/lexicons/games/gamesgamesgamesgames/declineContribution.lua
+index 6cab6e6..f3f83c6 100644
+--- i/src/lexicons/games/gamesgamesgamesgames/declineContribution.lua
++++ w/src/lexicons/games/gamesgamesgamesgames/declineContribution.lua
+@@ -1325,9 +1325,8 @@ local function withdraw_patch(contribution_uri, subject)
+ 
+   -- Drop it from the index regardless: the decision has been made and the
+   -- patch must not resurface even if the PDS delete failed.
+-  pcall(function()
+-    sql.raw("DELETE FROM happyview_records WHERE uri = $1", { patch_uri })
+-  end)
++  -- (v3: the record views are read-only to SQL; the index has its own call.)
++  pcall(record.delete_local, patch_uri)
+ 
+   -- The decision and any merge are already committed, so a failed reindex must
+   -- not fail the call: the owner would see an error for something that

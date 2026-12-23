@@ -1,0 +1,762 @@
+diff --git i/src/lexicons/dev/cartridge/actor/getProfile.lua w/src/lexicons/dev/cartridge/actor/getProfile.lua
+index ea0054f..6dd39a5 100644
+--- i/src/lexicons/dev/cartridge/actor/getProfile.lua
++++ w/src/lexicons/dev/cartridge/actor/getProfile.lua
+@@ -58,14 +58,13 @@ function handle(input, ctx)
+       table.insert(roles, "superadmin")
+     end
+ 
+-    local admin_rows = sql.raw(
+-      "SELECT authority_did FROM happyview_spaces WHERE type_nsid = 'dev.cartridge.claims.adminGroup' AND skey = 'self' LIMIT 1",
+-      {}
+-    )
+-    if admin_rows and #admin_rows > 0 then
+-      local admin_space_uri = "at://" .. admin_rows[1].authority_did .. "/space/dev.cartridge.claims.adminGroup/self"
+-      if spaces.get(admin_space_uri):is_member(ctx.caller_did) then
++    -- v3 can't read the claims admin-group space through SQL, and claims
++    -- move to Atmosphere Groups (HAP-709). Until then, admins are listed in
++    -- CLAIMS_ADMIN_DIDS (comma-separated).
++    for did in (ctx.env.CLAIMS_ADMIN_DIDS or ""):gmatch("[^,%s]+") do
++      if did == ctx.caller_did then
+         table.insert(roles, "admin")
++        break
+       end
+     end
+   end
+diff --git i/src/lexicons/dev/cartridge/claims/createClaim.lua w/src/lexicons/dev/cartridge/claims/createClaim.lua
+index 8dbfddf..c18a72f 100644
+--- i/src/lexicons/dev/cartridge/claims/createClaim.lua
++++ w/src/lexicons/dev/cartridge/claims/createClaim.lua
+@@ -1,77 +1,7 @@
+-local time = require("internal.time")
+-local sql = require("happyview.sql")
+-local spaces = require("happyview.spaces")
+-
+-local function get_admin_space_uri()
+-  local rows = sql.raw(
+-    "SELECT authority_did FROM happyview_spaces WHERE type_nsid = 'dev.cartridge.claims.adminGroup' AND skey = 'self' LIMIT 1",
+-    {}
+-  )
+-  if not rows or #rows == 0 then return nil end
+-  return "at://" .. rows[1].authority_did .. "/space/dev.cartridge.claims.adminGroup/self"
+-end
++-- Claims are paused while Cartridge moves to HappyView v3 and claims move to
++-- Atmosphere Groups (HAP-709). The v2 claims spaces can't be read or written
++-- through raw SQL on v3, and the groups flow replaces them.
+ 
+ function handle(input, ctx)
+-  if not input.type or (input.type ~= "game" and input.type ~= "org") then
+-    error("type must be 'game' or 'org'")
+-  end
+-
+-  if not input.contact or input.contact == "" then
+-    error("contact is required")
+-  end
+-
+-  if input.type == "game" then
+-    if not input.games or #input.games == 0 then
+-      error("games are required for game claims")
+-    end
+-  end
+-
+-  if input.type == "org" then
+-    if not input.org or input.org == "" then
+-      error("org is required for org claims")
+-    end
+-  end
+-
+-  local space_uri = "at://" .. ctx.caller_did .. "/space/dev.cartridge.claims.space/self"
+-  local space = spaces.get(space_uri)
+-
+-  -- codemod: 'space' is a handle and v3 handles are never nil -- test existence with spaces.info(uri) or linked_repos.list()
+-  if not space then
+-    space = spaces.get((spaces.create{
+-      spaceType = "dev.cartridge.claims.space",
+-      skey = "self",
+-      config = { membershipPublic = false, recordsPublic = false },
+-    }).uri)
+-
+-    local admin_space_uri = get_admin_space_uri()
+-    if admin_space_uri then
+-      space:add_member{ did = admin_space_uri, access = "write", is_delegation = true }
+-    end
+-  end
+-
+-  local claim_data = {
+-    type = input.type,
+-    createdAt = time.to_iso8601(time.now()),
+-  }
+-
+-  if input.games then
+-    claim_data.games = input.games
+-  end
+-
+-  if input.org then
+-    claim_data.org = input.org
+-  end
+-
+-  if input.message and input.message ~= "" then
+-    claim_data.message = input.message
+-  end
+-
+-  claim_data.contact = input.contact
+-
+-  local result = space:write_record{
+-    collection = "dev.cartridge.claims.claim",
+-    record = claim_data,
+-  }
+-
+-  return { uri = result.uri }
++  error("claims are paused while Cartridge upgrades; try again later")
+ end
+diff --git i/src/lexicons/dev/cartridge/claims/getClaim.lua w/src/lexicons/dev/cartridge/claims/getClaim.lua
+index 57c3087..b859beb 100644
+--- i/src/lexicons/dev/cartridge/claims/getClaim.lua
++++ w/src/lexicons/dev/cartridge/claims/getClaim.lua
+@@ -1,224 +1,7 @@
+-local json = require("internal.json")
+-local db = require("happyview.db")
+-local sql = require("happyview.sql")
+-local spaces = require("happyview.spaces")
+-
+--- v2's db.backlinks(opts) over happyview.backlinks, for calls whose options
+--- the codemod couldn't read. A nil option is skipped, as v2 ignored it, and
+--- each row comes back as v2 returned it: the record body with `uri` on it.
+-local __v2_backlinks_lib = require("happyview.backlinks")
+-local function __v2_backlinks(opts)
+-  local page = __v2_backlinks_lib.to(opts.uri)
+-    :collection(opts.collection)
+-    :did(opts.did)
+-    :limit(opts.limit)
+-    :cursor(opts.cursor)
+-    :run()
+-  for index, row in ipairs(page.records) do
+-    local body = row.record
+-    body.uri = row.uri
+-    page.records[index] = body
+-  end
+-  return page
+-end
+-
+--- codemod polyfill: v2 row shape over happyview.db; replace with the library API when convenient
+-local __codemod_flat, __codemod_flat_page, __codemod_flat_rows = (function()
+-  -- v2 handed a row back as the record body with `uri` written onto it; the
+-  -- library hands back an envelope around the body, and every read this
+-  -- script makes passes through here so it sees the shape it was written
+-  -- against.
+-  local function __codemod_flat(row)
+-    if row == nil then
+-      return nil
+-    end
+-    local body = row.record
+-    body.uri = row.uri
+-    return body
+-  end
+-
+-  -- Rows are replaced inside the array they arrived in, so an empty list
+-  -- keeps the marking that encodes it as `[]`.
+-  local function __codemod_flat_rows(rows)
+-    for index = 1, #rows do
+-      rows[index] = __codemod_flat(rows[index])
+-    end
+-    return rows
+-  end
+-
+-  -- The page goes back as it came, cursor and all.
+-  local function __codemod_flat_page(page)
+-    __codemod_flat_rows(page.records)
+-    return page
+-  end
+-
+-  return __codemod_flat, __codemod_flat_page, __codemod_flat_rows
+-end)()
+-
+-local function get_admin_space_uri()
+-  local rows = sql.raw(
+-    "SELECT authority_did FROM happyview_spaces WHERE type_nsid = 'dev.cartridge.claims.adminGroup' AND skey = 'self' LIMIT 1",
+-    {}
+-  )
+-  if not rows or #rows == 0 then return nil end
+-  return "at://" .. rows[1].authority_did .. "/space/dev.cartridge.claims.adminGroup/self"
+-end
+-
+-function find_slug(target_uri)
+-  local rows = sql.raw("SELECT slug FROM slugs WHERE uri = ?1 ORDER BY length(slug), slug LIMIT 1", { target_uri })
+-  if rows and #rows > 0 then return rows[1].slug end
+-  return nil
+-end
+-
+-function build_game_summary(game_record)
+-  if not game_record then return nil end
+-
+-  local first_release_date = nil
+-  if game_record.releases then
+-    for _, release in ipairs(game_record.releases) do
+-      if release.releaseDates then
+-        for _, rd in ipairs(release.releaseDates) do
+-          if rd.releasedAt then
+-            local date_int = tonumber(rd.releasedAt:gsub("%-", ""):sub(1, 8))
+-            if date_int and (not first_release_date or date_int < first_release_date) then
+-              first_release_date = date_int
+-            end
+-          end
+-        end
+-      end
+-    end
+-  end
+-
+-  return {
+-    ["$type"] = "games.gamesgamesgamesgames.defs#gameSummaryView",
+-    uri = game_record.uri,
+-    name = game_record.name,
+-    summary = game_record.summary,
+-    media = game_record.media,
+-    slug = find_slug(game_record.uri),
+-    applicationType = game_record.applicationType,
+-    firstReleaseDate = first_release_date,
+-  }
+-end
++-- Claims are paused while Cartridge moves to HappyView v3 and claims move to
++-- Atmosphere Groups (HAP-709). The v2 claims spaces can't be read or written
++-- through raw SQL on v3, and the groups flow replaces them.
+ 
+ function handle(input, ctx)
+-  local uri = input.uri
+-  if not uri or uri == "" then
+-    error("uri is required")
+-  end
+-
+-  local claimant_did = uri:match("^at://([^/]+)/")
+-  if not claimant_did then
+-    error("invalid claim URI")
+-  end
+-
+-  local admin_space_uri = get_admin_space_uri()
+-  local is_admin = admin_space_uri and spaces.get(admin_space_uri):is_member(ctx.caller_did)
+-  if ctx.caller_did ~= claimant_did and not is_admin then
+-    error("unauthorized")
+-  end
+-
+-  local rows = sql.raw(
+-    "SELECT uri, cid, record FROM happyview_space_records WHERE uri = $1 LIMIT 1",
+-    { uri }
+-  )
+-
+-  if not rows or #rows == 0 then
+-    error("claim not found")
+-  end
+-
+-  local row = rows[1]
+-  local record = json.decode(row.record)
+-
+-  local claim_view = {
+-    ["$type"] = "dev.cartridge.claims.getClaim#claimView",
+-    uri = row.uri,
+-    cid = row.cid,
+-    type = record.type,
+-    claimantDid = claimant_did,
+-    createdAt = record.createdAt,
+-    message = record.message,
+-    org = record.org,
+-  }
+-
+-  if record.type == "game" and record.games then
+-    local games = {}
+-    for _, game_uri in ipairs(record.games) do
+-      local game_record = __codemod_flat(db.get(game_uri))
+-      local summary = build_game_summary(game_record)
+-      if summary then
+-        table.insert(games, summary)
+-      end
+-    end
+-    claim_view.games = games
+-  end
+-
+-  if record.type == "org" and record.org then
+-    local all_credits = {}
+-    local cursor = nil
+-    repeat
+-      local bl_opts = {
+-        collection = "games.gamesgamesgamesgames.org.credit",
+-        uri = record.org,
+-        limit = 100,
+-      }
+-      if cursor then
+-        bl_opts.cursor = cursor
+-      end
+-      local backlinks = __v2_backlinks(bl_opts)
+-      if backlinks and backlinks.records then
+-        for _, credit in ipairs(backlinks.records) do
+-          table.insert(all_credits, credit)
+-        end
+-        cursor = backlinks.cursor
+-      else
+-        cursor = nil
+-      end
+-    until not cursor
+-
+-    local seen = {}
+-    local games = {}
+-    for _, credit in ipairs(all_credits) do
+-      local game_uri = credit.game and credit.game.uri or nil
+-      if game_uri and not seen[game_uri] then
+-        seen[game_uri] = true
+-        local game_record = __codemod_flat(db.get(game_uri))
+-        local summary = build_game_summary(game_record)
+-        if summary then
+-          table.insert(games, summary)
+-        end
+-      end
+-    end
+-    claim_view.games = games
+-  end
+-
+-  if is_admin and record.contact then
+-    claim_view.contact = record.contact
+-  end
+-
+-  local space_uri = "at://" .. claimant_did .. "/space/dev.cartridge.claims.space/self"
+-  local review_rows = sql.raw(
+-    "SELECT sr.uri, sr.record FROM happyview_space_records sr " ..
+-    "INNER JOIN happyview_spaces s ON s.id = sr.space_id " ..
+-    "WHERE s.id = (SELECT id FROM happyview_spaces WHERE authority_did = $1 AND type_nsid = 'dev.cartridge.claims.space' AND skey = 'self' LIMIT 1) " ..
+-    "AND sr.collection = 'dev.cartridge.claims.claimReview' " ..
+-    "AND sr.record::jsonb->'claim'->>'uri' = $2 LIMIT 1",
+-    { claimant_did, uri }
+-  )
+-
+-  if review_rows and #review_rows > 0 then
+-    local review_row = review_rows[1]
+-    local review_record = json.decode(review_row.record)
+-    claim_view.review = {
+-      ["$type"] = "dev.cartridge.claims.getClaim#reviewView",
+-      uri = review_row.uri,
+-      status = review_record.status,
+-      reviewedBy = review_record.reviewedBy,
+-      createdAt = review_record.createdAt,
+-      approvedGames = review_record.approvedGames,
+-      reason = review_record.reason,
+-    }
+-  end
+-
+-  return { claim = claim_view }
++  error("claim not found")
+ end
+diff --git i/src/lexicons/dev/cartridge/claims/listClaims.lua w/src/lexicons/dev/cartridge/claims/listClaims.lua
+index 312be4b..59733a7 100644
+--- i/src/lexicons/dev/cartridge/claims/listClaims.lua
++++ w/src/lexicons/dev/cartridge/claims/listClaims.lua
+@@ -1,230 +1,9 @@
++-- Claims are paused while Cartridge moves to HappyView v3 and claims move to
++-- Atmosphere Groups (HAP-709). The v2 claims spaces can't be read or written
++-- through raw SQL on v3, and the groups flow replaces them.
++
+ local json = require("internal.json")
+-local db = require("happyview.db")
+-local sql = require("happyview.sql")
+-local spaces = require("happyview.spaces")
+-
+--- codemod polyfill: v2 row shape over happyview.db; replace with the library API when convenient
+-local __codemod_flat, __codemod_flat_page, __codemod_flat_rows = (function()
+-  -- v2 handed a row back as the record body with `uri` written onto it; the
+-  -- library hands back an envelope around the body, and every read this
+-  -- script makes passes through here so it sees the shape it was written
+-  -- against.
+-  local function __codemod_flat(row)
+-    if row == nil then
+-      return nil
+-    end
+-    local body = row.record
+-    body.uri = row.uri
+-    return body
+-  end
+-
+-  -- Rows are replaced inside the array they arrived in, so an empty list
+-  -- keeps the marking that encodes it as `[]`.
+-  local function __codemod_flat_rows(rows)
+-    for index = 1, #rows do
+-      rows[index] = __codemod_flat(rows[index])
+-    end
+-    return rows
+-  end
+-
+-  -- The page goes back as it came, cursor and all.
+-  local function __codemod_flat_page(page)
+-    __codemod_flat_rows(page.records)
+-    return page
+-  end
+-
+-  return __codemod_flat, __codemod_flat_page, __codemod_flat_rows
+-end)()
+-
+-local function get_admin_space_uri()
+-  local rows = sql.raw(
+-    "SELECT authority_did FROM happyview_spaces WHERE type_nsid = 'dev.cartridge.claims.adminGroup' AND skey = 'self' LIMIT 1",
+-    {}
+-  )
+-  if not rows or #rows == 0 then return nil end
+-  return "at://" .. rows[1].authority_did .. "/space/dev.cartridge.claims.adminGroup/self"
+-end
+-
+-function find_slug(target_uri)
+-  local rows = sql.raw("SELECT slug FROM slugs WHERE uri = ?1 ORDER BY length(slug), slug LIMIT 1", { target_uri })
+-  if rows and #rows > 0 then return rows[1].slug end
+-  return nil
+-end
+-
+-function build_game_summary(game_record)
+-  if not game_record then return nil end
+-
+-  local first_release_date = nil
+-  if game_record.releases then
+-    for _, release in ipairs(game_record.releases) do
+-      if release.releaseDates then
+-        for _, rd in ipairs(release.releaseDates) do
+-          if rd.releasedAt then
+-            local date_int = tonumber(rd.releasedAt:gsub("%-", ""):sub(1, 8))
+-            if date_int and (not first_release_date or date_int < first_release_date) then
+-              first_release_date = date_int
+-            end
+-          end
+-        end
+-      end
+-    end
+-  end
+-
+-  return {
+-    ["$type"] = "games.gamesgamesgamesgames.defs#gameSummaryView",
+-    uri = game_record.uri,
+-    name = game_record.name,
+-    summary = game_record.summary,
+-    media = game_record.media,
+-    slug = find_slug(game_record.uri),
+-    applicationType = game_record.applicationType,
+-    firstReleaseDate = first_release_date,
+-  }
+-end
+ 
+ function handle(input, ctx)
+-  local admin_space_uri = get_admin_space_uri()
+-  local is_admin = admin_space_uri and spaces.get(admin_space_uri):is_member(ctx.caller_did)
+-  local limit = input.limit or 25
+-  local status_filter = input.status
+-  local cursor_val = input.cursor
+-
+-  local cursor_indexed_at = nil
+-  local cursor_uri = nil
+-  if cursor_val and cursor_val ~= "" then
+-    local pipe_pos = cursor_val:find("|", 1, true)
+-    if pipe_pos then
+-      cursor_indexed_at = cursor_val:sub(1, pipe_pos - 1)
+-      cursor_uri = cursor_val:sub(pipe_pos + 1)
+-    end
+-  end
+-
+-  local sql_text = ""
+-  local sql_params = {}
+-  local param_idx = 0
+-
+-  local function next_param(val)
+-    param_idx = param_idx + 1
+-    sql_params[param_idx] = val
+-    return "$" .. param_idx
+-  end
+-
+-  if status_filter == "pending" then
+-    sql_text = "SELECT c.uri, c.cid, c.record, c.indexed_at, c.author_did FROM happyview_space_records c " ..
+-          "INNER JOIN happyview_spaces s ON s.id = c.space_id AND s.type_nsid = 'dev.cartridge.claims.space' " ..
+-          "WHERE c.collection = 'dev.cartridge.claims.claim' " ..
+-          "AND NOT EXISTS (" ..
+-            "SELECT 1 FROM happyview_space_records r WHERE r.space_id = c.space_id " ..
+-            "AND r.collection = 'dev.cartridge.claims.claimReview' " ..
+-            "AND r.record::jsonb->'claim'->>'uri' = c.uri" ..
+-          ")"
+-
+-    if not is_admin then
+-      sql_text = sql_text .. " AND c.author_did = " .. next_param(ctx.caller_did)
+-    end
+-
+-    if cursor_indexed_at and cursor_uri then
+-      sql_text = sql_text .. " AND (c.indexed_at, c.uri) < (" .. next_param(cursor_indexed_at) .. ", " .. next_param(cursor_uri) .. ")"
+-    end
+-
+-    sql_text = sql_text .. " ORDER BY c.indexed_at DESC, c.uri DESC LIMIT " .. next_param(limit)
+-
+-  elseif status_filter == "approved" or status_filter == "denied" then
+-    sql_text = "SELECT c.uri, c.cid, c.record, c.indexed_at, c.author_did FROM happyview_space_records c " ..
+-          "INNER JOIN happyview_spaces s ON s.id = c.space_id AND s.type_nsid = 'dev.cartridge.claims.space' " ..
+-          "INNER JOIN happyview_space_records r ON r.space_id = c.space_id " ..
+-          "AND r.collection = 'dev.cartridge.claims.claimReview' " ..
+-          "AND r.record::jsonb->'claim'->>'uri' = c.uri " ..
+-          "AND r.record::jsonb->>'status' = " .. next_param(status_filter) .. " " ..
+-          "WHERE c.collection = 'dev.cartridge.claims.claim'"
+-
+-    if not is_admin then
+-      sql_text = sql_text .. " AND c.author_did = " .. next_param(ctx.caller_did)
+-    end
+-
+-    if cursor_indexed_at and cursor_uri then
+-      sql_text = sql_text .. " AND (c.indexed_at, c.uri) < (" .. next_param(cursor_indexed_at) .. ", " .. next_param(cursor_uri) .. ")"
+-    end
+-
+-    sql_text = sql_text .. " ORDER BY c.indexed_at DESC, c.uri DESC LIMIT " .. next_param(limit)
+-
+-  else
+-    sql_text = "SELECT c.uri, c.cid, c.record, c.indexed_at, c.author_did FROM happyview_space_records c " ..
+-          "INNER JOIN happyview_spaces s ON s.id = c.space_id AND s.type_nsid = 'dev.cartridge.claims.space' " ..
+-          "WHERE c.collection = 'dev.cartridge.claims.claim'"
+-
+-    if not is_admin then
+-      sql_text = sql_text .. " AND c.author_did = " .. next_param(ctx.caller_did)
+-    end
+-
+-    if cursor_indexed_at and cursor_uri then
+-      sql_text = sql_text .. " AND (c.indexed_at, c.uri) < (" .. next_param(cursor_indexed_at) .. ", " .. next_param(cursor_uri) .. ")"
+-    end
+-
+-    sql_text = sql_text .. " ORDER BY c.indexed_at DESC, c.uri DESC LIMIT " .. next_param(limit)
+-  end
+-
+-  local rows = sql.raw(sql_text, sql_params)
+-
+-  local claims = {}
+-  local last_row = nil
+-
+-  for _, row in ipairs(rows or {}) do
+-    local record = json.decode(row.record)
+-
+-    local claim_view = {
+-      ["$type"] = "dev.cartridge.claims.getClaim#claimView",
+-      uri = row.uri,
+-      cid = row.cid,
+-      type = record.type,
+-      claimantDid = row.author_did,
+-      createdAt = record.createdAt,
+-      message = record.message,
+-      org = record.org,
+-    }
+-
+-    if record.type == "game" and record.games then
+-      local games = {}
+-      for _, game_uri in ipairs(record.games) do
+-        local game_record = __codemod_flat(db.get(game_uri))
+-        local summary = build_game_summary(game_record)
+-        if summary then
+-          table.insert(games, summary)
+-        end
+-      end
+-      claim_view.games = games
+-    end
+-
+-    if is_admin and record.contact then
+-      claim_view.contact = record.contact
+-    end
+-
+-    local review_rows = sql.raw(
+-      "SELECT uri, record FROM happyview_space_records WHERE space_id = (SELECT space_id FROM happyview_space_records WHERE uri = $1) AND collection = 'dev.cartridge.claims.claimReview' AND record::jsonb->'claim'->>'uri' = $2 LIMIT 1",
+-      { row.uri, row.uri }
+-    )
+-
+-    if review_rows and #review_rows > 0 then
+-      local review_record = json.decode(review_rows[1].record)
+-      claim_view.review = {
+-        ["$type"] = "dev.cartridge.claims.getClaim#reviewView",
+-        uri = review_rows[1].uri,
+-        status = review_record.status,
+-        reviewedBy = review_record.reviewedBy,
+-        createdAt = review_record.createdAt,
+-        approvedGames = review_record.approvedGames,
+-        reason = review_record.reason,
+-      }
+-    end
+-
+-    table.insert(claims, claim_view)
+-    last_row = row
+-  end
+-
+-  local next_cursor = nil
+-  if last_row and #claims == limit then
+-    next_cursor = last_row.indexed_at .. "|" .. last_row.uri
+-  end
+-
+-  return { claims = json.to_array(claims), cursor = next_cursor }
++  return { claims = json.to_array({}) }
+ end
+diff --git i/src/lexicons/dev/cartridge/claims/migrateClaim.lua w/src/lexicons/dev/cartridge/claims/migrateClaim.lua
+index eae6dbe..c18a72f 100644
+--- i/src/lexicons/dev/cartridge/claims/migrateClaim.lua
++++ w/src/lexicons/dev/cartridge/claims/migrateClaim.lua
+@@ -1,70 +1,7 @@
+-local json = require("internal.json")
+-local sql = require("happyview.sql")
+-local jobs = require("happyview.jobs")
++-- Claims are paused while Cartridge moves to HappyView v3 and claims move to
++-- Atmosphere Groups (HAP-709). The v2 claims spaces can't be read or written
++-- through raw SQL on v3, and the groups flow replaces them.
+ 
+ function handle(input, ctx)
+-  local claim_uri = input.claim
+-  local review_uri = input.claimReview
+-
+-  if not claim_uri or claim_uri == "" then
+-    error("claim URI is required")
+-  end
+-  if not review_uri or review_uri == "" then
+-    error("claimReview URI is required")
+-  end
+-
+-  local claim_did = claim_uri:match("^at://([^/]+)/")
+-  if claim_did ~= ctx.caller_did then
+-    error("unauthorized: claim does not belong to caller")
+-  end
+-
+-  local claim_rows = sql.raw(
+-    "SELECT uri, record FROM happyview_space_records WHERE uri = $1 AND collection = 'dev.cartridge.claims.claim' LIMIT 1",
+-    { claim_uri }
+-  )
+-  if not claim_rows or #claim_rows == 0 then
+-    error("claim not found")
+-  end
+-  local claim_record = json.decode(claim_rows[1].record)
+-
+-  local review_rows = sql.raw(
+-    "SELECT uri, record FROM happyview_space_records WHERE uri = $1 AND collection = 'dev.cartridge.claims.claimReview' LIMIT 1",
+-    { review_uri }
+-  )
+-  if not review_rows or #review_rows == 0 then
+-    error("claimReview not found")
+-  end
+-  local review_record = json.decode(review_rows[1].record)
+-
+-  if review_record.status ~= "approved" then
+-    error("claim review is not approved")
+-  end
+-
+-  if not review_record.claim or review_record.claim.uri ~= claim_uri then
+-    error("claimReview does not match the provided claim")
+-  end
+-
+-  local approved_games = review_record.approvedGames or {}
+-
+-  local org_uri = nil
+-  local org_did = nil
+-  if claim_record.type == "org" and claim_record.org then
+-    org_uri = claim_record.org
+-    org_did = org_uri:match("^at://([^/]+)/")
+-  end
+-
+-  local job_id = jobs.create("migration.claim", {
+-    claim_type = claim_record.type,
+-    claim_uri = claim_uri,
+-    review_uri = review_uri,
+-    approved_games = approved_games,
+-    org_uri = org_uri,
+-    org_did = org_did,
+-  }, { auth = true })
+-
+-  return {
+-    jobId = job_id,
+-    status = "pending",
+-    gamesCount = #approved_games,
+-  }
++  error("claims are paused while Cartridge upgrades; try again later")
+ end
+diff --git i/src/lexicons/dev/cartridge/claims/reviewClaim.lua w/src/lexicons/dev/cartridge/claims/reviewClaim.lua
+index 12001af..c18a72f 100644
+--- i/src/lexicons/dev/cartridge/claims/reviewClaim.lua
++++ w/src/lexicons/dev/cartridge/claims/reviewClaim.lua
+@@ -1,90 +1,7 @@
+-local time = require("internal.time")
+-local sql = require("happyview.sql")
+-local spaces = require("happyview.spaces")
+-
+-local function get_admin_space_uri()
+-  local rows = sql.raw(
+-    "SELECT authority_did FROM happyview_spaces WHERE type_nsid = 'dev.cartridge.claims.adminGroup' AND skey = 'self' LIMIT 1",
+-    {}
+-  )
+-  if not rows or #rows == 0 then return nil end
+-  return "at://" .. rows[1].authority_did .. "/space/dev.cartridge.claims.adminGroup/self"
+-end
++-- Claims are paused while Cartridge moves to HappyView v3 and claims move to
++-- Atmosphere Groups (HAP-709). The v2 claims spaces can't be read or written
++-- through raw SQL on v3, and the groups flow replaces them.
+ 
+ function handle(input, ctx)
+-  local admin_space_uri = get_admin_space_uri()
+-  if not admin_space_uri or not spaces.get(admin_space_uri):is_member(ctx.caller_did) then
+-    error("unauthorized: only admins can review claims")
+-  end
+-
+-  if not input.claim or not input.claim.uri or not input.claim.cid then
+-    error("claim strongRef (uri + cid) is required")
+-  end
+-
+-  if not input.status or (input.status ~= "approved" and input.status ~= "denied") then
+-    error("status must be 'approved' or 'denied'")
+-  end
+-
+-  local claim_uri = input.claim.uri
+-  local claimant_did = claim_uri:match("^at://([^/]+)/")
+-  if not claimant_did then
+-    error("invalid claim URI")
+-  end
+-
+-  local space_uri = "at://" .. claimant_did .. "/space/dev.cartridge.claims.space/self"
+-  local space = spaces.get(space_uri)
+-  -- codemod: 'space' is a handle and v3 handles are never nil -- test existence with spaces.info(uri) or linked_repos.list()
+-  if not space then
+-    error("claimant has no claims space")
+-  end
+-
+-  local claim_rows = sql.raw(
+-    "SELECT uri FROM happyview_space_records WHERE uri = $1 AND collection = 'dev.cartridge.claims.claim' LIMIT 1",
+-    { claim_uri }
+-  )
+-  if not claim_rows or #claim_rows == 0 then
+-    error("claim not found in claimant's space")
+-  end
+-
+-  if input.status == "approved" and input.approvedGames then
+-    for _, game_uri in ipairs(input.approvedGames) do
+-      local existing = sql.raw(
+-        "SELECT sr.uri FROM happyview_space_records sr " ..
+-        "INNER JOIN happyview_spaces s ON s.id = sr.space_id AND s.type_nsid = 'dev.cartridge.claims.space' " ..
+-        "WHERE sr.collection = 'dev.cartridge.claims.claimReview' " ..
+-        "AND sr.record::jsonb->>'status' = 'approved' " ..
+-        "AND EXISTS (SELECT 1 FROM jsonb_array_elements_text(sr.record::jsonb->'approvedGames') AS elem WHERE elem = $1) " ..
+-        "LIMIT 1",
+-        { game_uri }
+-      )
+-      if existing and #existing > 0 then
+-        error("game " .. game_uri .. " is already approved in another claim review: " .. existing[1].uri)
+-      end
+-    end
+-  end
+-
+-  local review_data = {
+-    claim = {
+-      uri = input.claim.uri,
+-      cid = input.claim.cid,
+-    },
+-    status = input.status,
+-    reviewedBy = ctx.caller_did,
+-    createdAt = time.to_iso8601(time.now()),
+-  }
+-
+-  if input.approvedGames then
+-    review_data.approvedGames = input.approvedGames
+-  end
+-
+-  if input.reason and input.reason ~= "" then
+-    review_data.reason = input.reason
+-  end
+-
+-  local result = space:write_record{
+-    collection = "dev.cartridge.claims.claimReview",
+-    record = review_data,
+-  }
+-
+-  return { uri = result.uri }
++  error("claims are paused while Cartridge upgrades; try again later")
+ end
