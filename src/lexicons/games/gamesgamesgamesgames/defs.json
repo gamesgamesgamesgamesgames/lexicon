@@ -333,6 +333,8 @@
 						"playstation",
 						"nintendo",
 						"meta",
+						"appleAppStore",
+						"googlePlay",
 						"other"
 					]
 				}
