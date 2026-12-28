@@ -337,7 +337,8 @@
 						"googlePlay",
 						"other"
 					]
-				}
+				},
+				"title": { "type": "string", "maxLength": 640, "maxGraphemes": 64, "description": "The linked page's own name, such as an app's store listing title." }
 			}
 		},
 
